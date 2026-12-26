@@ -89,20 +89,11 @@ internal class DirectKeyStore(context: Context) {
     return "herdr-android-${model.ifEmpty { "phone" }}-$date"
   }
 
-  // This store instance belongs to one native JNI call. Never hold the record
-  // lock while the user is responding, so cancellation and status checks work.
-  private var failure = ""
-  fun loginError(): String = failure.ifEmpty { "请解锁手机并检查设备密钥" }
-  fun cancelLogin(generation: Long) = SshDeviceAuth.close(generation)
-
-  fun readForLogin(generation: Long, target: String): ByteArray? {
-    failure = SshDeviceAuth.authorize(generation, target)
-    if (failure.isNotEmpty()) return null
-    // Rust clears this array immediately after copying it.
-    return synchronized(lock) {
-      if (keyguard?.isDeviceSecure != true || keyguard.isDeviceLocked) return null
-      decrypt(read() ?: return null)
-    }
+  // JNI only. A locked device can resume on unlock without presenting a prompt.
+  // Missing/corrupt records still fail closed. Rust clears the returned bytes.
+  fun readForLogin(): ByteArray? = synchronized(lock) {
+    if (keyguard?.isDeviceLocked != false) return null
+    decrypt(checkNotNull(read()))
   }
 
   // Only confirmed invalidation allows manual replacement. A locked phone,

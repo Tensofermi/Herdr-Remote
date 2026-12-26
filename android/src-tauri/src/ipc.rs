@@ -18,23 +18,14 @@ pub(crate) async fn herdr_probe(profile: Profile) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn herdr_test(profile: Profile) -> Result<(), String> {
-    herdr_core::test_connection(verified_key(0, &profile).await?, &profile).await
+    herdr_core::test_connection(device_key().await?, &profile).await
 }
 
-// Neither IPC endpoint accepts an approval flag or key. Waiting for the
-// system prompt must not block Tauri's event loop or cancellation IPC.
-async fn verified_key(gen: u64, profile: &Profile) -> Result<herdr_core::DeviceSecret, String> {
-    let target: String = format!("{}:{} · {}", profile.host, profile.port, profile.user)
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .take(400)
-        .collect();
-    tauri::async_runtime::spawn_blocking(move || crate::device::credential(gen, &target))
+// Only native code reads the credential. Keystore I/O can block.
+async fn device_key() -> Result<herdr_core::DeviceSecret, String> {
+    tauri::async_runtime::spawn_blocking(crate::device::credential)
         .await
-        .unwrap_or_else(|_| Err("设备验证被中断，请手动连接".to_owned()))
-        .map_err(|message| format!("[DEVICE_AUTH] {message}"))
+        .unwrap_or_else(|_| Err("读取设备密钥被中断，请手动连接".to_owned()))
 }
 
 #[derive(Clone, Serialize)]
@@ -72,14 +63,7 @@ pub(crate) async fn herdr_open(
 ) -> Result<(), String> {
     state
         .inner()
-        .open(
-            Events(app),
-            verified_key(gen, &profile).await?,
-            cols,
-            rows,
-            gen,
-            profile,
-        )
+        .open(Events(app), device_key().await?, cols, rows, gen, profile)
         .await
 }
 
@@ -105,7 +89,6 @@ pub(crate) fn herdr_resize(
 #[tauri::command]
 pub(crate) fn herdr_close(state: State<'_, Arc<Sessions>>, gen: u64) {
     state.inner().close(gen);
-    crate::device::cancel_login(gen);
 }
 
 #[tauri::command]

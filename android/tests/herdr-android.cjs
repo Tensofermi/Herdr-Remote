@@ -3,8 +3,6 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const {chromium} = require('playwright')
 const client = path.join(__dirname, '..')
 const prod=process.argv.includes('--production')
-const port=prod?5187:5186
-const addr='http://127.0.0.1:'+port
 const outDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'herdr-qa-'))
 fs.mkdirSync(outDir,{recursive:true})
 const photoPath = '/srv/demo/.claudedeck-images/phone-aBCd12345678.jpg'
@@ -152,6 +150,7 @@ function bridge({photoPath,model,panes,harnesses}) {
           return
         case 'herdr_open':
           if('privateKey' in args||'private_key' in args||sessionStorage.mockPub!==pub||gen<=state.gen||!cols||!rows)fail('invalid open')
+          if(state.offline) throw new Error('测试网络不可达')
           state.gen=gen;state.opens.push({gen,cols,rows});return
         case 'herdr_resize': state.resizes.push({gen,cols,rows});return
         case 'herdr_ping': return
@@ -679,7 +678,6 @@ async function lifecycle({page,drawer,feed,role,tap,show,read,ok,shot,view}) {
   await page.evaluate(()=>window.__herdrBack())
   assert(await sheet.isVisible())
   await page.evaluate(()=>window.testEvent('closed',{gen:window.testState.gen,error:'测试启动期间掉线'}))
-  await page.getByText(/网络中断/).waitFor()
   await page.waitForFunction(old=>window.testState.gen>old,gen)
   await status.getByText(/正在核对/).waitFor()
   await page.waitForTimeout(550)
@@ -1329,12 +1327,13 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
   process.chdir(client)
   console.log('Screenshots and results:',outDir)
   const vite = await import('vite')
-  const bind={host:'127.0.0.1',port,strictPort:true,hmr:false}
+  const bind={host:'127.0.0.1',port:0,strictPort:true,hmr:false}
   const server=prod?await vite.preview({root:client,preview:bind,logLevel:'warn'}):await vite.createServer({root:client,server:bind,logLevel:'warn'})
   let browser,page
   const errors=[], external=[], failures=[], passes=[], widths=[]
   try {
     if(!prod)await server.listen()
+    const addr='http://127.0.0.1:'+server.httpServer.address().port
     browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined,headless:true,args:['--disable-background-networking','--no-first-run','--disable-default-apps','--disable-extensions','--disable-sync','--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']})
     const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true,serviceWorkers:'block',locale:'zh-CN',userAgent:'Mozilla/5.0 (Linux; Android 16; Test Phone; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/139.0.0.0 Mobile Safari/537.36'})
     await context.route('**/*',r=>{
@@ -1620,9 +1619,17 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await page.evaluate(()=>{window.testState.invalidPath=false;window.testState.hold=true})
     await tap('发送并回车');await page.waitForFunction(()=>typeof window.releaseUpload==='function')
     assert(await role('打开会话列表').isDisabled(),'the target must remain fixed during upload')
-    await page.evaluate(()=>window.testEvent('closed',{gen:window.testState.gen,error:'模拟断网'}))
+    await page.evaluate(()=>{
+      window.testState.offline=true
+      window.dispatchEvent(new Event('herdr-network-lost'))
+    })
     await page.getByText(/网络中断/).waitFor()
+    await show('立即重连')
     await shot('retry')
+    await page.evaluate(()=>{
+      window.testState.offline=false
+      window.dispatchEvent(new Event('herdr-network-changed'))
+    })
     await page.waitForFunction(old=>window.testState.gen>old,firstGen)
     const reconnectGen=(await read()).gen
     await page.evaluate(g=>{window.testEvent('closed',{gen:g,error:'过期事件'});window.releaseUpload()},firstGen)

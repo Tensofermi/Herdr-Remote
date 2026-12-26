@@ -928,6 +928,21 @@ async function systemKeys(page) {
   assert.equal((await calls(page,'herdr_test')).at(-1).source,'rsa')
 }
 
+async function reconnect(page) {
+  await page.clock.install()
+  await connect(page)
+  await page.evaluate(()=>{qa.offline=true;window.loseLink()})
+  await button(page,'立即重连').waitFor()
+  await button(page,'立即重连').click()
+  for(let i=0;i<8;i++)await page.clock.runFor(1000)
+  await page.getByText(/自动重连已停止.*测试网络不可达/).waitFor()
+  assert.equal((await calls(page,'herdr_open')).length,11)
+  await page.evaluate(()=>{qa.offline=false;window.dispatchEvent(new Event('online'))})
+  await button(page,'重新连接').click()
+  await pane(page,1).waitFor()
+  assert.equal((await calls(page,'herdr_open')).length,12)
+}
+
 async function main() {
   console.log('Mock screenshots:',out)
   const {preview}=await import('vite')
@@ -944,6 +959,7 @@ async function main() {
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
       ['agent-status',agentStatus],['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
+      ['reconnect',reconnect],
     ]
     const failed=[]
     for (const [name,test] of cases) {

@@ -141,6 +141,7 @@ module.exports = function install({system,blocked,blank}) {
     }
     if(cmd==='herdr_test') return '就绪'
     if (cmd==='herdr_open') {
+      if(state.offline) throw new Error('测试网络不可达')
       if (Object.keys(a).sort().join(',')!=='cols,gen,profile,rows,source' || !Number.isSafeInteger(gen) ||
           gen<=state.gen || !(a.cols>0&&a.rows>0))
         fail('unexpected credential or invalid open')

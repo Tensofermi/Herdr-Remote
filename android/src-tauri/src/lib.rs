@@ -6,11 +6,9 @@ mod speech;
 // Host-side builds of this mobile crate have no access to the Android Keystore.
 #[cfg(not(target_os = "android"))]
 mod device {
-    pub(crate) fn credential(_: u64, _: &str) -> Result<herdr_core::DeviceSecret, String> {
+    pub(crate) fn credential() -> Result<herdr_core::DeviceSecret, String> {
         Err("请在 Android 设备上使用本机密钥".to_owned())
     }
-
-    pub(crate) fn cancel_login(_: u64) {}
 
     pub(crate) fn generate(_: Option<String>) -> Result<String, String> {
         Err("请在 Android 设备上生成设备密钥".to_owned())

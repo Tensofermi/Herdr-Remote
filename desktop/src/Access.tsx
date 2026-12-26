@@ -97,10 +97,11 @@ export function Access({link,connect,cancel}:{link:Link;connect:(s:Source)=>void
         {keys&&source!=='device'&&(hasKey?<p>仅使用所选密钥。若密钥带口令，请手动切换。</p>
           :<p role="alert" className="problem">上次选择的 {systemKey[source]} 不可用，请重新选择登录密钥。</p>)}
         {error||link.message?<p role="status" className={joining?'':'problem'}>{error||link.message}</p>:null}
+        {link.state==='retry'&&<button className="primary" onClick={()=>connect(source)}>立即重连</button>}
         {joining?<button className="primary" onClick={cancel}><X size={16}/>取消连接</button>
           :!keys?<button className="primary" disabled={!error} onClick={()=>retry(v=>v+1)}>{error?'重新检查':'正在检测密钥…'}</button>
           :source==='device'&&!keys.public?<button className="primary" disabled={busy} onClick={generate}>{busy?<LoaderCircle className="spin"/>:<KeyRound size={18}/>}生成设备密钥</button>
-          :<button className="primary" disabled={!ready||!hasKey} onClick={()=>{fail('');connect(source)}}>连接 Herdr <ArrowRight size={19}/></button>}
+          :<button className="primary" disabled={!ready||!hasKey} onClick={()=>{fail('');connect(source)}}>{link.exhausted?'重新连接':'连接 Herdr'} <ArrowRight size={19}/></button>}
       </section>
     </div>
   </main>

@@ -58,7 +58,7 @@ export function ServerForm({busy,online,hasKey,source,ready}:Props){
         await invoke('herdr_test',{profile:requireProfile(),...(source?{source}:{})});
         if(active())setResult('SSH 登录成功，已找到 Herdr');
       }
-    }catch(e){if(active())setError(String(e).replace(/^(?:Error: )?\[DEVICE_AUTH\]\s*/,''));}
+    }catch(e){if(active())setError(String(e).replace(/^(?:Error: )?\[DEVICE_LOCKED\]\s*/,''));}
     finally{if(run===token.current)setProgress('');}
   }
   if(online)return <div className="srv"><b>{p&&label(p)}</b><small>已连接 · 断开后可切换服务器</small><code>{pin}</code></div>;

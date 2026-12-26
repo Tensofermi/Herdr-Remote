@@ -159,7 +159,9 @@ function App(){
     return ()=>window.removeEventListener('keydown',shortcuts);
   },[id,online,isRaw,visible,dialog,agents.previewing]);
   function connect(kind:Source){
-    source.current=kind;localStorage.setItem('herdr.source',kind==='device'?kind:systemKey[kind]);
+    if(link.state==='idle'){
+      source.current=kind;localStorage.setItem('herdr.source',kind==='device'?kind:systemKey[kind]);
+    }
     void ssh.current?.connect();
   }
   function stop(){

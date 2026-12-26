@@ -1,6 +1,8 @@
 package com.example.claudedeck
 
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
@@ -41,24 +43,38 @@ class MainActivity : TauriActivity() {
   private var barRight = 0
   private var lastRootBack = 0L // when back was pressed on the session list, uptime ms
 
-  override fun onResume() {
-    super.onResume()
-    SshDeviceAuth.resumed(this)
-  }
+  private var callback: ConnectivityManager.NetworkCallback? = null
 
-  override fun onPause() {
-    SshDeviceAuth.paused(this)
-    super.onPause()
-  }
-
-  override fun onUserLeaveHint() {
-    SshDeviceAuth.leaving(this)
-    super.onUserLeaveHint()
+  private fun observeNetwork() {
+    val manager = getSystemService(ConnectivityManager::class.java) ?: return
+    // Some OEMs limit callbacks. Keep the WebView online/visibility fallback.
+    runCatching {
+      val route = DefaultRoute(manager.activeNetwork)
+      val observer = object : ConnectivityManager.NetworkCallback() {
+        private fun notifyPage(available: Boolean) {
+          val event = if (available) "herdr-network-changed" else "herdr-network-lost"
+          runOnUiThread {
+            if (!isDestroyed && !isFinishing && callback === this)
+              web?.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null)
+          }
+        }
+        override fun onAvailable(network: Network) {
+          if (route.available(network)) notifyPage(true)
+        }
+        override fun onLost(network: Network) {
+          if (route.lost(network)) notifyPage(false)
+        }
+      }
+      manager.registerDefaultNetworkCallback(observer)
+      callback = observer
+    }
   }
 
   override fun onDestroy() {
-    SshDeviceAuth.paused(this)
-    SshDeviceAuth.leaving(this)
+    callback?.let { listener ->
+      callback = null
+      runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(listener) }
+    }
     super.onDestroy()
   }
 
@@ -66,6 +82,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     SshKeepAliveService.prepareNotifications(this)
+    observeNetwork()
     // Edge-to-edge windows are not resized for the keyboard: lift the WebView
     // above it ourselves, so the composer stays visible while typing, and tell
     // the page, which then drops its own navigation-bar padding (that bar is

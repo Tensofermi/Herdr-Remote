@@ -13,14 +13,15 @@ type Host = {
   onStopped?: () => void;
 };
 
-export type Link = { state: 'idle' | 'opening' | 'online' | 'retry'; gen: number; message: string };
+export type Link = { state: 'idle' | 'opening' | 'online' | 'retry'; gen: number; message: string; exhausted?: boolean };
 export const idle: Link = { state: 'idle', gen: 0, message: '' };
 export const size = () => Math.min(22, Math.max(9, Number(localStorage.getItem('herdr.size')) || 12));
 // Reserve a timestamp range for this document. A retry from a page being
 // replaced must never acquire a generation newer than the new page's.
 let sequence = 0;
-const delays = [2, 4, 8, 16, 30, 30];
+const maxRetries = 10;
 const stableMs = 60_000;
+const permanent = /密钥|主机指纹|主机签名|拒绝连接|服务器拒绝|认证失败|公钥|凭据|未找到可执行的 Herdr|UnknownKey|KeyChanged|WrongServerSig|authentication failed|permission denied|host key/i;
 const changed = '会话已变化，请检查终端后再发送';
 
 function terminal() {
@@ -41,7 +42,7 @@ function writer() {
 }
 
 export class Connection {
-  private profile?:ReturnType<typeof requireProfile>;
+  private target = '';
   private screen = terminal();
   get term() { return this.screen; }
   private fit?: FitAddon;
@@ -50,7 +51,7 @@ export class Connection {
   private timer = 0;
   private frame = 0;
   private retries = 0;
-  private retryAt = 0;
+  private locked = false;
   private onlineAt = 0;
   private check = 0;
   private pingGen = 0;
@@ -82,9 +83,11 @@ export class Connection {
     });
     void this.listeners.catch(e => { if (this.alive) this.warn(String(e)); });
     document.addEventListener('visibilitychange', this.onVisibility);
-    window.addEventListener('online', this.probe);
+    window.addEventListener('online', this.resume);
+    window.addEventListener('herdr-network-changed', this.routeChanged);
+    window.addEventListener('herdr-network-lost', this.routeChanged);
     window.addEventListener('pagehide', this.onPageHide);
-    this.network?.addEventListener('change', this.probe);
+    this.network?.addEventListener('change', this.resume);
     this.check = window.setInterval(this.probe, 30000);
   }
 
@@ -133,15 +136,28 @@ export class Connection {
   private onPageHide = () => this.stop();
   private onVisibility = () => {
     // Android may refuse to start a service on a background reconnect.
-    if (!document.hidden && this.link.state === 'online' ) this.host.onVisible?.();
-    this.probe();
+    if (document.hidden) return;
+    if (this.link.state === 'online') this.host.onVisible?.();
+    this.resume();
+  };
+
+  private resume = () => {
+    if (this.link.state === 'retry') {
+      if (!this.locked || !document.hidden) void this.open(true);
+    } else this.probe();
+  };
+
+  // Android reports a different default network, not just a bandwidth change.
+  // Don't wait for the previous route's socket timeout.
+  private routeChanged = (event: Event) => {
+    if (this.link.state === 'online') this.failed(this.link.gen, '网络已切换');
+    else if (event.type === 'herdr-network-changed') this.resume();
   };
 
   private probe = () => {
     if (!this.alive || document.hidden) return;
     this.resize();
     const { gen, state } = this.link;
-    if (state === 'retry' && performance.now() >= this.retryAt) void this.open(true);
     if (state !== 'online' || this.pingGen === gen) return;
     this.pingGen = gen;
     void invoke('herdr_ping', { gen }).catch(e => this.failed(gen, String(e)))
@@ -150,41 +166,53 @@ export class Connection {
 
   private failed(gen: number, error: string) {
     if (!gen || gen !== this.link.gen) return;
-    if (this.link.state === 'online' && performance.now() - this.onlineAt >= stableMs) this.retries = 0;
-    if (this.retries >= delays.length || /密钥|主机指纹不匹配|拒绝|UnknownKey|KeyChanged/i.test(error)) {
-      this.stop(error); return;
+    const wasOnline = this.link.state === 'online';
+    if (wasOnline && performance.now() - this.onlineAt >= stableMs) this.retries = 0;
+    if (permanent.test(error)) { this.stop(error); return; }
+    if (this.retries >= maxRetries) {
+      this.stop('自动重连已停止（' + maxRetries + ' 次）。' + error, true);
+      return;
     }
-    const delay = delays[this.retries++];
-    this.retryAt = performance.now() + delay * 1000;
-    this.update({ state: 'retry', gen: 0, message: '网络中断，' + delay + ' 秒后重连' });
+    const immediate = wasOnline && this.retries === 0;
+    this.update({ state: 'retry', gen: 0, message: immediate ? '网络中断' : '网络中断，1 秒后重连。' + error });
     this.detach();
     this.closeNative(gen);
-    const deadline = this.retryAt;
+    if (immediate) { void this.open(true); return; }
+    const waiting = this.link;
     this.timer = window.setTimeout(() => {
-      if (this.retryAt === deadline) void this.open(true);
-    }, delay * 1000);
+      if (this.link === waiting) void this.open(true);
+    }, 1000);
   }
 
-  connect() { return this.open(false); }
+  connect() { return this.open(this.link.state === 'retry'); }
 
   private async open(retry: boolean) {
     if (!this.alive || this.link.state !== (retry ? 'retry' : 'idle')) return;
     clearTimeout(this.timer);
-    if (!retry) this.retries = 0;
+    this.locked = false;
+    this.retries = retry ? this.retries + 1 : 0;
     if (sequence >= 999_999) { this.stop('请重新打开应用'); return; }
     const gen = this.host.base + ++sequence;
-    this.update({ gen, state: 'opening', message: retry ? '正在重新连接…' : '正在验证设备密钥…' });
+    this.update({ gen, state: 'opening', message: retry ? '正在重新连接（' + this.retries + '/' + maxRetries + '）…' : '正在连接 SSH…' });
+    let submitted = false;
     try {
+      const profile = requireProfile();
+      const auth = this.host.credentials();
+      const requested = JSON.stringify([profile, auth]);
+      if (retry && this.target !== requested) { this.stop('连接目标已变化，请重新连接'); return; }
+      this.target = requested;
+      const sameTarget = () => JSON.stringify([requireProfile(), this.host.credentials()]) === this.target;
       await this.listeners;
       if (this.link.gen !== gen) return;
-      if (!retry) this.profile=requireProfile();
-      if(!this.profile)throw new Error("请先配置服务器");
-      const auth = this.host.credentials();
+      if (!sameTarget()) { this.stop('连接目标已变化，请重新连接'); return; }
       this.attach(gen);
       const { cols, rows } = this.term;
-      await invoke('herdr_open', { gen, ...auth, cols, rows, profile:this.profile });
+      submitted = true;
+      await invoke('herdr_open', { gen, ...auth, cols, rows, profile });
+      submitted = false;
       // stop() may have run before the asynchronous native open registered.
       if (this.link.gen !== gen) { this.closeNative(gen); return; }
+      if (!sameTarget()) { this.stop('连接目标已变化，请重新连接'); return; }
       this.onlineAt = performance.now();
       this.update({ gen, state: 'online', message: '' });
       this.resize();
@@ -196,12 +224,14 @@ export class Connection {
     } catch (e) {
       if (this.link.gen !== gen) { this.closeNative(gen); return; }
       const detail=String(e).replace(/^Error: /,'');
-      if(detail.startsWith('[DEVICE_AUTH]')) {
-        // Native user cancellation, unavailable lock screen, or timed-out
-        // challenge. Never loop back into a fresh OS prompt.
-        this.stop(detail.slice('[DEVICE_AUTH]'.length).trim()||'设备验证未完成，请手动连接');
-      } else if (retry) this.failed(gen, detail);
-      else this.stop(String(e));
+      if (retry && document.hidden && detail.startsWith('[DEVICE_LOCKED]')) {
+        this.locked = true;
+        this.retries--; // No SSH connection was attempted.
+        this.update({ state: 'retry', gen: 0, message: '请解锁手机并返回应用以恢复连接' });
+        this.detach();
+        this.closeNative(gen);
+      } else if (retry && submitted) this.failed(gen, detail.replace(/^\[DEVICE_LOCKED\] /, ''));
+      else this.stop(detail.replace(/^\[DEVICE_LOCKED\] /, ''));
     }
   }
 
@@ -209,10 +239,10 @@ export class Connection {
     void invoke('herdr_close', { gen }).catch(() => {});
   }
 
-  stop(message = '') {
+  stop(message = '', exhausted = false) {
     const gen = this.link.gen;
     clearTimeout(this.timer);
-    this.update({ ...idle, message });
+    this.update({ ...idle, message, exhausted });
     if (gen) this.closeNative(gen);
     this.detach();
     this.host.onStopped?.();
@@ -307,9 +337,11 @@ export class Connection {
     if (!opened) this.screen.dispose();
     this.observer.disconnect();
     clearInterval(this.check);
-    window.removeEventListener('online', this.probe);
+    window.removeEventListener('online', this.resume);
+    window.removeEventListener('herdr-network-changed', this.routeChanged);
+    window.removeEventListener('herdr-network-lost', this.routeChanged);
     window.removeEventListener('pagehide', this.onPageHide);
-    this.network?.removeEventListener('change', this.probe);
+    this.network?.removeEventListener('change', this.resume);
     document.removeEventListener('visibilitychange', this.onVisibility);
     void this.listeners.then(fns => fns.forEach(fn => fn())).catch(() => {});
   }

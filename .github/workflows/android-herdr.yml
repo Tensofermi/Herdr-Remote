@@ -100,11 +100,11 @@ jobs:
           printf 'storeFile=%s\nkeyAlias=ci\npassword=%s\n' "$RUNNER_TEMP/ci.jks" "$ks" > src-tauri/gen/android/keystore.properties
           npm run tauri -- android build --target aarch64 --apk --ci
           git diff --exit-code -- ../Cargo.lock
-      - name: Test SSH approval and cancellation on the JVM
+      - name: Test Android default network changes on the JVM
         # Tauri generates the Gradle includes during the build above. These
         # local tests only need Kotlin, not another native build or an emulator.
         working-directory: android/src-tauri/gen/android
-        run: ./gradlew :app:testUniversalDebugUnitTest --tests com.example.claudedeck.LoginGateTest -x :app:rustBuildUniversalDebug
+        run: ./gradlew :app:testUniversalDebugUnitTest -x :app:rustBuildUniversalDebug
       - name: Check the install identity and 16 KiB alignment
         run: |
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk

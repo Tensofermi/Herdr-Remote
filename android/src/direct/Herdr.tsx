@@ -483,6 +483,7 @@ export default function Herdr() {
         <ServerForm busy={connecting||working} online={online} hasKey={!!pub&&!keyError} ready={setServerReady}/>
         {!native && <p role="alert">未检测到安全密钥模块。请更新 Android 系统 WebView，重新打开已安装的应用。</p>}
         {!online && link.message && <p className="hd-status" role="status">{link.message}</p>}
+        {link.state==='retry' && <button className="hd-cta" onClick={()=>ssh.current?.connect()}>立即重连</button>}
         {!online&&keyError&&<div className="hd-step">
           <p role="alert">{keyState==='invalid'?'本机密钥已失效。换钥后需要在服务器重新登记公钥。':'暂时无法读取密钥，请解锁手机后重试。'}</p>
           <button className="hd-copy" onClick={()=>{setKeyState(native?.keyState?.());setPub(native?.publicKey()||'');setResetKey(false);}}>重新检查密钥</button>
@@ -496,7 +497,7 @@ export default function Herdr() {
         </div>}
         {previousKey&&<details><summary>待核对的旧公钥</summary><p>新公钥登录成功后，检查并移除服务器上这一行旧公钥。</p><p className="hd-pub">{previousKey}</p></details>}
         {!online && pub && !generated && !keyError && <button className="hd-cta" disabled={!connecting&&!serverReady} onClick={() => connecting ? ssh.current?.stop() : ssh.current?.connect()}>
-          {connecting ? '取消连接' : '连接默认会话'}<ArrowRight size={19}/></button>}
+          {connecting ? '取消连接' : link.exhausted ? '重新连接' : '连接默认会话'}<ArrowRight size={19}/></button>}
         {(!online && !keyError && (!pub || generated)) && <>
           <div className="hd-step"><Smartphone/><div><b>{pub ? '手机密钥已生成' : '在这台手机上生成密钥'}</b>
             <p>Ed25519 私钥加密保存在本机。只需把公钥交给服务器。</p>
@@ -519,7 +520,7 @@ export default function Herdr() {
           if (online && on) onConnected(true); else setKeepAlive(false);
         }}/></div>
         {background && <div className="hd-battery">
-          <p>重连时请回到前台验证身份。小米 15 如果锁屏后断开，请在系统「电池」中找到 Herdr Remote，选择「无限制」。这会增加耗电。</p>
+          <p>锁屏时无法读取密钥，解锁并返回应用后可继续重连。小米 15 如果锁屏后断开，请在系统「电池」中找到 Herdr Remote，选择「无限制」。这会增加耗电。</p>
           <button className="hd-copy" onClick={() => native?.appSettings()}>打开应用详情<ChevronRight size={15}/></button>
         </div>}
         <ReadSize {...reading}/>
@@ -532,7 +533,8 @@ export default function Herdr() {
         <SpeechSettings/>
         <details><summary><ShieldCheck/>使用与安全<ChevronRight/></summary>
           <p>首次登录前，请通过服务器管理控制台核对 SSH 主机指纹。</p>
-          <p>登录和重连需系统验证，授权后可以操作远端账号的终端。卸载或清除应用数据会丢失私钥。启用后台连接会显示常驻通知，也会增加耗电。</p>
+          <p>手机解锁后，能使用本应用的人可直接连接已授权的服务器。手机丢失时，请从可信设备登录服务器，在 <code>~/.ssh/authorized_keys</code> 中删除这台手机的公钥，并终止对应的 SSH 连接。</p>
+          <p>卸载或清除应用数据会丢失私钥。启用后台连接会显示常驻通知，也会增加耗电。</p>
           <p>左上角打开会话列表。对话发送前会核对助手身份。原始终端和电脑共享焦点，请先确认终端画面再输入。剪贴板按钮只粘贴，向上箭头会再按回车。语音由系统识别服务处理，可能联网。</p>
           <p>图片会压缩为 JPEG，上传到 ~/.claudedeck-images 并保留。请在可读图的助手面板使用。对话优先读取当前 Agent 的用户消息和回复，无法确认来源时显示终端输出。</p>
         </details>

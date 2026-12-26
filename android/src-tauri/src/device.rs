@@ -68,38 +68,14 @@ fn take_secret(env: &mut JNIEnv<'_>, array: JByteArray<'_>) -> JniResult<String>
     Ok(text.to_owned())
 }
 
-pub(crate) fn credential(gen: u64, target: &str) -> Result<herdr_core::DeviceSecret, String> {
-    let generation = i64::try_from(gen).map_err(|_| "连接编号无效")?;
+pub(crate) fn credential() -> Result<herdr_core::DeviceSecret, String> {
     with_store(SSH, |env, object| {
-        let target = env.new_string(target)?;
-        let array = JByteArray::from(
-            env.call_method(
-                &object,
-                "readForLogin",
-                "(JLjava/lang/String;)[B",
-                &[JValue::Long(generation), JValue::Object(&target)],
-            )?
-            .l()?,
-        );
+        let array = JByteArray::from(env.call_method(object, "readForLogin", "()[B", &[])?.l()?);
         if array.is_null() {
-            let failure = JString::from(
-                env.call_method(object, "loginError", "()Ljava/lang/String;", &[])?
-                    .l()?,
-            );
-            let message = env.get_string(&failure)?;
-            return Ok(Err(message.into()));
+            return Ok(Err("[DEVICE_LOCKED] 请解锁手机后使用设备密钥".to_owned()));
         }
         Ok(Ok(Zeroizing::new(take_secret(env, array)?)))
     })?
-}
-
-pub(crate) fn cancel_login(gen: u64) {
-    if let Ok(generation) = i64::try_from(gen) {
-        let _ = with_store(SSH, |env, object| {
-            env.call_method(object, "cancelLogin", "(J)V", &[JValue::Long(generation)])?
-                .v()
-        });
-    }
 }
 
 pub(crate) fn generate(old_public: Option<String>) -> Result<String, String> {

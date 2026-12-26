@@ -73,17 +73,25 @@ test('Android document-start bridge matches the WebView callbacks and the native
   assert.match(activity,/window\.__herdrBars=.*window\.__herdrApplyBars/)
 })
 
-test('both native SSH login paths require a fresh system challenge', () => {
+test('SSH still reads the existing native key without a second Android challenge', () => {
   const native = path.join(client, 'src-tauri')
   const kotlin = path.join(native, 'gen/android/app/src/main/java/com/example/claudedeck')
   const ipc = fs.readFileSync(path.join(native, 'src/ipc.rs'), 'utf8')
   const store = fs.readFileSync(path.join(kotlin, 'DirectKeyStore.kt'), 'utf8')
   const bridge = fs.readFileSync(path.join(kotlin, 'DirectBridge.kt'), 'utf8')
-  assert.match(ipc, /test_connection\(verified_key\(0, &profile\)\.await\?/)
-  assert.match(ipc, /\.open\([\s\S]*?verified_key\(gen, &profile\)\.await\?/)
-  assert.match(ipc, /crate::device::cancel_login\(gen\)/)
-  assert.doesNotMatch(bridge, /SshDeviceAuth|LoginGate|loginError|cancelLogin/)
-  assert.match(store, /fun readForLogin\([\s\S]*?SshDeviceAuth\.authorize\(generation, target\)[\s\S]*?if \(failure\.isNotEmpty\(\)\) return null[\s\S]*?decrypt\(read\(\)/)
+  const device = fs.readFileSync(path.join(native, 'src/device.rs'), 'utf8')
+  const manifest = fs.readFileSync(path.join(native, 'gen/android/app/src/main/AndroidManifest.xml'), 'utf8')
+  const activity = fs.readFileSync(path.join(kotlin, 'MainActivity.kt'), 'utf8')
+  assert.match(ipc, /test_connection\(device_key\(\)\.await\?, &profile\)/)
+  assert.match(ipc, /\.open\(Events\(app\), device_key\(\)\.await\?, cols, rows, gen, profile\)/)
+  assert.match(device, /"readForLogin", "\(\)\[B"/)
+  assert.match(store, /fun readForLogin\(\)[\s\S]*?isDeviceLocked[\s\S]*?decrypt\(checkNotNull\(read\(\)\)\)/)
+  assert.doesNotMatch(store,/@JavascriptInterface/)
+  assert.doesNotMatch([manifest,ipc,device,bridge,store,activity].join('\n'), /USE_BIOMETRIC|SshDeviceAuth|LoginGate|BiometricPrompt|cancel_login|cancelLogin/)
+  assert.match(manifest, /android.permission.ACCESS_NETWORK_STATE/)
+  assert.match(activity,/registerDefaultNetworkCallback\(observer\)/)
+  assert.match(activity,/unregisterNetworkCallback\(listener\)/)
+  assert.match(activity,/herdr-network-changed/)
 })
 
 let generation = Date.now() * 1000
@@ -91,6 +99,7 @@ function fixture(t) {
   const calls = [], timers = new Map(), events = {}, warnings = [], alive = []
   const status = [], pending = {}, net = new EventTarget(), page = new EventTarget()
   let now = 0, timer = 0
+  const profile={host:'server.test',port:22,user:'demo',herdrPath:'',pin:'SHA256:'+'A'.repeat(43)}
   const window = Object.assign(new EventTarget(), {
     HerdrDirect: { generationBase: () => generation += 1_000_000 },
     setInterval() { return 1 },
@@ -98,7 +107,7 @@ function fixture(t) {
   })
   const modules = {
     './content': content,
-    './profiles':{requireProfile:()=>({host:'server.test',port:22,user:'demo',herdrPath:'',pin:'SHA256:'+'A'.repeat(43)})},
+    './profiles':{requireProfile:()=>({...profile})},
     '../lib/android': { onConnected: x => alive.push(x), setKeepAlive: x => alive.push(x) },
     '@xterm/xterm': { Terminal: class extends Terminal { open() {} } },
     '@xterm/addon-fit': { FitAddon: class { fit() {} activate() {} dispose() {} } },
@@ -125,7 +134,7 @@ function fixture(t) {
   const by = cmd => calls.filter(a => a.cmd === cmd)
   const event = (name, payload) => events['herdr://' + name]({ payload })
   return {
-    c, page, window, pending, alive, warnings, timers, current, by, event,
+    c, page, window, profile, pending, alive, warnings, timers, current, by, event,
     writes: () => by('herdr_write').map(a => a.data),
     advance(ms) { now += ms },
     network() { net.dispatchEvent(new Event('change')); window.dispatchEvent(new Event('online')) },
@@ -134,54 +143,138 @@ function fixture(t) {
   }
 }
 
-test('network changes do not skip the retry delay or restart the budget on rapid flaps', async t => {
+test('ten automatic opens, immediate then one second apart, no silent restart after exhaustion', async t => {
   const f = fixture(t)
   await f.c.connect()
-  for (const delay of [2000, 4000, 8000, 16000, 30000, 30000]) {
-    const last = f.current().gen
-    f.closed()
-    assert.equal(f.retry().delay, delay)
-    f.advance(delay - 1)
-    f.network()
-    await f.c.connect()
-    assert.equal(f.current().state, 'retry')
-    f.advance(1)
-    f.network()
-    await tick()
-    assert.equal(f.current().state, 'online')
-    assert.ok(f.current().gen > last)
-    assert.equal(f.timers.size, 0)
-  }
+  f.pending.herdr_open=()=>{throw new Error('测试网络不可达')}
   f.closed()
-  assert.equal(f.current().state, 'idle')
-  assert.equal(f.timers.size, 0)
-  assert.equal(f.alive.at(-1), false)
-  assert.equal(f.by('herdr_open').length, 7)
-  assert.ok(f.by('herdr_open').every(args => !('privateKey' in args) && !('private_key' in args)))
+  await tick()
+  assert.equal(f.by('herdr_open').length,2)
+  for(let attempt=2;attempt<=10;attempt++){
+    const timer=f.retry()
+    assert.equal(timer.delay,1000)
+    f.advance(1000)
+    timer.fn()
+    await tick()
+    assert.equal(f.by('herdr_open').length,1+attempt)
+  }
+  assert.equal(f.current().state,'idle')
+  assert.equal(f.current().exhausted,true)
+  assert.match(f.current().message,/10 次.*测试网络不可达/)
+  assert.equal(f.alive.at(-1),false)
+  assert.equal(f.timers.size,0)
+  f.network()
+  f.page.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(f.by('herdr_open').length,11)
+  assert.ok(f.by('herdr_open').every(args=>!('privateKey' in args)&&!('private_key' in args)))
+  delete f.pending.herdr_open
+  await f.c.connect()
+  assert.equal(f.current().state,'online')
 })
 
-test('hidden reconnect does not wait for animation frames, stable link resets the budget', async t => {
-  const f = fixture(t)
-  f.page.hidden = true
+test('manual, foreground and network recovery each skip the delay, with one in-flight login', async t => {
+  for (const wake of ['manual','foreground','network','native']) {
+    const f=fixture(t),wait=deferred()
+    await f.c.connect()
+    f.pending.herdr_open=()=>{throw '临时断线'}
+    f.closed()
+    await tick()
+    const late=f.retry()
+    f.pending.herdr_open=()=>wait.promise
+    if(wake==='manual')void f.c.connect()
+    if(wake==='foreground')f.page.dispatchEvent(new Event('visibilitychange'))
+    if(wake==='network')f.network()
+    if(wake==='native')f.window.dispatchEvent(new Event('herdr-network-changed'))
+    assert.equal(f.current().state,'opening')
+    f.network()
+    f.window.dispatchEvent(new Event('herdr-network-changed'))
+    f.page.dispatchEvent(new Event('visibilitychange'))
+    void f.c.connect()
+    late.fn()
+    await tick()
+    assert.equal(f.by('herdr_open').length,3)
+    assert.equal(f.timers.size,0)
+    wait.resolve()
+    await tick()
+    assert.equal(f.current().state,'online')
+  }
+})
+
+test('Android route replacement drops delayed input, hidden reconnect and lock recovery need no frame', async t => {
+  const f=fixture(t), write=deferred()
+  await f.c.connect()
+  f.pending.herdr_write=()=>write.promise
+  f.c.key('previous')
+  f.c.key('\r')
+  await tick()
+  f.page.hidden=true
+  f.pending.herdr_open=()=>{throw '[DEVICE_LOCKED] 请解锁手机后使用设备密钥'}
+  f.window.dispatchEvent(new Event('herdr-network-lost'))
+  await tick()
+  assert.equal(f.current().state,'retry')
+  assert.match(f.current().message,/解锁/)
+  assert.equal(f.timers.size,0)
+  f.network()
+  f.window.dispatchEvent(new Event('herdr-network-changed'))
+  await tick()
+  assert.equal(f.by('herdr_open').length,2)
+  delete f.pending.herdr_open
+  f.page.hidden=false
+  f.page.dispatchEvent(new Event('visibilitychange'))
+  write.resolve()
+  await tick()
+  assert.equal(f.current().state,'online')
+  assert.deepEqual(f.writes(),['previous'])
+  f.advance(60000)
+  f.page.hidden=true
+  f.window.dispatchEvent(new Event('herdr-network-changed'))
+  await tick()
+  assert.equal(f.current().state,'online')
+  assert.equal(f.by('herdr_open').at(-1).cols,100)
+})
+
+test('stop and profile changes invalidate scheduled and in-flight reconnects', async t => {
+  for (const change of ['stop','host','pin','pending']) {
+    const f=fixture(t),wait=deferred()
+    await f.c.connect()
+    f.pending.herdr_open=()=>{throw '短暂掉线'}
+    f.closed()
+    await tick()
+    const timer=f.retry()
+    f.pending.herdr_open=()=>wait.promise
+    if(change==='stop')f.c.stop()
+    if(change==='host')f.profile.host='other.test'
+    if(change==='pin')f.profile.pin='SHA256:'+'B'.repeat(43)
+    timer.fn()
+    await tick()
+    if(change==='pending'){
+      f.profile.user='other'
+      wait.resolve()
+      await tick()
+      assert.equal(f.by('herdr_close').at(-1).gen,f.by('herdr_open').at(-1).gen)
+    }
+    assert.equal(f.current().state,'idle')
+    if(change!=='stop')assert.match(f.current().message,/目标已变化/)
+    f.network()
+    await tick()
+    assert.equal(f.by('herdr_open').length,change==='pending'?3:2)
+  }
+})
+
+test('rapid flapping cannot reset the budget, stable online time restores immediate recovery', async t => {
+  const f=fixture(t)
   await f.c.connect()
   f.closed()
-  f.advance(2000)
+  await tick()
+  f.closed()
+  assert.equal(f.retry().delay,1000)
   f.retry().fn()
   await tick()
-  assert.equal(f.current().state, 'online')
-  assert.equal(f.by('herdr_open').at(-1).cols, 100)
-  f.page.hidden = false
-  f.page.dispatchEvent(new Event('visibilitychange'))
-  f.network()
-  assert.equal(f.by('herdr_ping').length, 1)
   f.advance(60000)
   f.closed()
-  assert.equal(f.retry().delay, 2000)
-  const timer = f.retry()
-  f.c.stop()
-  timer.fn()
   await tick()
-  assert.equal(f.current().state, 'idle')
+  assert.equal(f.current().state,'online')
+  assert.equal(f.timers.size,0)
 })
 
 test('cancelled open closing late cannot replace the new page or close its PTY', async t => {
@@ -363,21 +456,18 @@ test('oversized backlog is bounded and no old bytes reach the next connection', 
   assert.equal(f.current().state, 'online')
 })
 
-test('a cancelled OS challenge is terminal on both explicit login and reconnect', async t => {
-  for (const reconnect of [false,true]) {
-    const f = fixture(t)
-    if(reconnect) { await f.c.connect(); f.closed() }
-    f.pending.herdr_open=()=>{throw '[DEVICE_AUTH] 已取消设备验证'}
-    if(reconnect){ f.advance(2000); f.network(); await tick() }
-    else await f.c.connect()
-    assert.equal(f.current().state,'idle')
-    assert.equal(f.current().message,'已取消设备验证')
-    assert.equal(f.timers.size,0)
-    const opens = f.by('herdr_open').length
-    f.advance(60000); f.network(); await tick()
-    assert.equal(f.by('herdr_open').length,opens)
-    delete f.pending.herdr_open
+test('auth failures, revoked keys and host changes stop retry immediately', async t => {
+  for(const error of ['服务器未接受本机密钥','主机指纹不匹配，已拒绝连接','主机签名无效','Permission denied','SSH 认证失败']){
+    const f=fixture(t)
     await f.c.connect()
-    assert.equal(f.current().state,'online')
+    f.pending.herdr_open=()=>{throw new Error(error)}
+    f.closed()
+    await tick()
+    assert.equal(f.current().state,'idle')
+    assert.equal(f.current().message,error)
+    assert.equal(f.timers.size,0)
+    f.network()
+    await tick()
+    assert.equal(f.by('herdr_open').length,2)
   }
 })
