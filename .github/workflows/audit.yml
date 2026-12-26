@@ -29,12 +29,4 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo install cargo-audit --version '=0.23.0' --locked
-      - name: Audit the core and both native lockfiles
-        run: |
-          status=0
-          for lock in core/Cargo.lock android/src-tauri/Cargo.lock desktop/src-tauri/Cargo.lock; do
-            echo "::group::$lock"
-            cargo audit --file "$lock" || status=1
-            echo "::endgroup::"
-          done
-          exit "$status"
+      - run: cargo audit --file Cargo.lock

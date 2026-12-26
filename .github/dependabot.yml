@@ -14,9 +14,6 @@ updates:
       interval: weekly
   - package-ecosystem: cargo
     open-pull-requests-limit: 0
-    directories:
-      - /core
-      - /android/src-tauri
-      - /desktop/src-tauri
+    directory: /
     schedule:
       interval: weekly

@@ -3,15 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['desktop/**', 'core/**', 'ui/**', 'package*.json', 'eslint.config.mjs', 'android/scripts/katex-guard.mjs', '.github/workflows/desktop.yml']
+    paths: ['Cargo.toml', 'Cargo.lock', 'desktop/**', 'core/**', 'ui/**', 'package*.json', 'eslint.config.mjs', 'android/scripts/katex-guard.mjs', '.github/workflows/desktop.yml']
   pull_request:
     branches: [main]
-    paths: ['desktop/**', 'core/**', 'ui/**', 'package*.json', 'eslint.config.mjs', 'android/scripts/katex-guard.mjs', '.github/workflows/desktop.yml']
+    paths: ['Cargo.toml', 'Cargo.lock', 'desktop/**', 'core/**', 'ui/**', 'package*.json', 'eslint.config.mjs', 'android/scripts/katex-guard.mjs', '.github/workflows/desktop.yml']
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   ui:
     runs-on: ubuntu-24.04
@@ -51,34 +48,34 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktop/src-tauri/target
-          key: desktop-win-v1-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
-          restore-keys: desktop-win-v1-
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+          key: desktop-win-v2-${{ hashFiles('Cargo.lock') }}
+          restore-keys: desktop-win-v2-
       - run: npm ci --no-audit --no-fund
       - run: npm run build -w desktop
       - run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+      - run: cargo test --locked --release -p herdr-romote --features tauri/custom-protocol
       - run: npm run tauri -w desktop -- build --ci --bundles nsis
-      - run: git diff --exit-code -- desktop/src-tauri/Cargo.lock
-      - name: Select only the installer for this version
+      - run: git diff --exit-code -- Cargo.lock
+      - name: Verify the Windows packages and start the extracted portable app offline
         shell: pwsh
-        run: |
-          $version = (Get-Content -Raw -LiteralPath desktop/package.json | ConvertFrom-Json).version
-          $installer = "desktop/src-tauri/target/release/bundle/nsis/Herdr Remote_${version}_x64-setup.exe"
-          if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "Missing installer for $version" }
-          "installer=$installer" >> $env:GITHUB_OUTPUT
-        id: package
+        run: ./desktop/scripts/package-windows.ps1 -OutputDir "$env:RUNNER_TEMP/herdr-windows-x64"
+      - name: Check the release manifest with Git Bash
+        shell: bash
+        working-directory: ${{ runner.temp }}/herdr-windows-x64
+        run: sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: herdr-windows-x64
-          path: |
-            desktop/src-tauri/target/release/herdr-romote.exe
-            ${{ steps.package.outputs.installer }}
+          path: ${{ runner.temp }}/herdr-windows-x64/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 14
   macos:
-    # macos.yml already tests the universal app on pushes to main.
-    if: github.event_name != 'push'
-    runs-on: macos-15
+    # The standalone macos.yml builds and tests the universal DMG on main.
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -93,8 +90,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktop/src-tauri/target
-          key: desktop-apple-v1-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+            target/debug
+          key: desktop-apple-v2-${{ hashFiles('Cargo.lock') }}
       - run: npm ci --no-audit --no-fund
       - run: npm run build -w desktop
       - run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml

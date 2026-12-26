@@ -1,24 +1,24 @@
 [package]
 name = "herdr-romote"
-version = "0.5.2"
+version = "0.5.3"
 description = "Herdr Remote desktop SSH client"
 edition = "2021"
 publish = false
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build.workspace = true
 
 [dependencies]
 dirs = "7"
-herdr-core = { path = "../../core", features = ["desktop"] }
-russh = { version = "0.65", default-features = false }
-serde = { version = "1", features = ["derive"] }
-tauri = "2"
-tauri-plugin-opener = "2"
-reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
+herdr-core = { workspace = true, features = ["desktop"] }
+russh.workspace = true
+serde.workspace = true
+tauri.workspace = true
+tauri-plugin-opener.workspace = true
+reqwest.workspace = true
 time = "0.3"
-tokio = { version = "1", features = ["macros", "sync"] }
-zeroize = "1"
+tokio.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -27,6 +27,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
 ] }
-
-[profile.release]
-strip = true

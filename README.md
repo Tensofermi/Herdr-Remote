@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.5.2 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.5.2 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.5.2 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.5.3 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.5.3 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.5.3 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -91,6 +91,8 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 下列检查使用本地回环 SSH、临时数据和模拟原生接口。实际设备联调另见[验证范围与操作步骤](docs/verification.md)。
 
 在仓库根目录运行。使用 Rust stable、Node.js 24 和 npm workspaces。Python 测试使用 Linux 或 WSL。已有 Chromium 或 Edge 时可以通过 `CHROMIUM_PATH` 指定可执行文件，跳过浏览器安装。
+
+三个 Rust 工程共用根目录的 `Cargo.lock`。按目标分别构建，避免桌面端专用的依赖特性进入 Android。升级依赖后运行 `python3 tools/check_workspace.py`，检查 Android、Windows、两种 Mac 架构和独立核心库的依赖树。
 
 ```sh
 cargo test --locked --manifest-path core/Cargo.toml

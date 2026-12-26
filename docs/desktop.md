@@ -1,6 +1,6 @@
 # Herdr Remote 桌面版
 
-桌面版 0.5.2 支持 Windows x64 和 macOS 13.3 及以上版本。Windows 安装包未做发行者签名，macOS 通用包采用本地签名，未经 Apple 公证。只使用自己核对过来源和校验值的安装包。
+桌面版 0.5.3 支持 Windows x64 和 macOS 13.3 及以上版本。Windows 安装包未做发行者签名，macOS 通用包采用本地签名，未经 Apple 公证。只使用自己核对过来源和校验值的安装包。
 
 ## 安装与连接
 
@@ -54,4 +54,4 @@ cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
 界面测试使用模拟的原生接口。开发时先运行 `npm run dev -w desktop`，保留窗口，在另一个终端运行 `npm run tauri -w desktop -- dev`。原生应用会使用本机凭据服务，点击连接会发起实际 SSH 登录。
 
-打包前重新运行 `npm run build -w desktop`，再执行 `npm run tauri -w desktop -- build --ci --bundles nsis`。默认输出位于 `desktop/src-tauri/target/release/`，安装包位于其中的 `bundle/nsis/`。详见[桌面构建工作流](../.github/workflows/desktop.yml)。
+打包前重新运行 `npm run build -w desktop`，再执行 `npm run tauri -w desktop -- build --ci --bundles nsis`。默认输出位于仓库根目录的 `target/release/`，安装包位于其中的 `bundle/nsis/`。详见[桌面构建工作流](../.github/workflows/desktop.yml)。

@@ -2,16 +2,13 @@ name: Herdr Remote
 on:
   workflow_dispatch:
   push:
-    branches: ['**']
-    paths: ['tools/**', 'core/**', 'android/**', 'ui/**', 'package*.json', '.github/workflows/android-herdr.yml']
+    branches: [main]
+    paths: ['Cargo.toml', 'Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'tools/**', 'core/**', 'android/**', 'ui/**', 'package*.json', '.github/workflows/android-herdr.yml']
   pull_request:
     branches: [main]
-    paths: ['tools/**', 'core/**', 'android/**', 'ui/**', 'package*.json', '.github/workflows/android-herdr.yml']
+    paths: ['Cargo.toml', 'Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'tools/**', 'core/**', 'android/**', 'ui/**', 'package*.json', '.github/workflows/android-herdr.yml']
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   core:
     runs-on: ubuntu-24.04
@@ -27,12 +24,12 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            core/target
-          key: herdr-core-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: herdr-core-
-      - run: python3 -I -B ../tools/check_locks.py
+            target/debug
+          key: herdr-core-v2-${{ hashFiles('Cargo.lock') }}
+          restore-keys: herdr-core-v2-
+      - run: python3 -I -B ../tools/check_workspace.py
       - run: python3 -I -B -m unittest discover -s tests -p 'test_herdr*.py'
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
       - run: cargo clippy --locked -- -D warnings
       - run: cargo clippy --locked --features desktop -- -D warnings
       - run: cargo test --locked
@@ -45,6 +42,7 @@ jobs:
         working-directory: android
     env:
       NDK_VERSION: 29.0.14206865
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "s"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       CARGO_BUILD_JOBS: "3"
@@ -69,6 +67,7 @@ jobs:
       - name: Verify the mobile UI with local SSH fixtures
         run: |
           npm run test:connection
+          node --test tests/release-apk.test.mjs
           node scripts/md-cases.mts
           npx playwright install --with-deps --only-shell chromium
           npm run math-check -- --dist dist
@@ -76,7 +75,8 @@ jobs:
       - name: Prepare toolchain
         run: |
           rustup target add aarch64-linux-android
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK_VERSION"
+          # Tauri and its plugins still compile against 36, while the app uses 37.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK_VERSION"
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           chmod +x src-tauri/gen/android/gradlew
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -84,19 +84,22 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            android/src-tauri/target
-          key: herdr-android-${{ hashFiles('android/src-tauri/Cargo.lock') }}
-          restore-keys: herdr-android-
+            target/release
+            target/aarch64-linux-android/release
+          key: herdr-android-v2-${{ hashFiles('Cargo.lock') }}
+          restore-keys: herdr-android-v2-
       - name: Build ARM64 APK
         run: |
           # A one-time CI certificate only. Sign the downloaded APK locally for distribution.
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/ci.jks" src-tauri/gen/android/keystore.properties' EXIT
           ks=$(openssl rand -hex 24)
           echo "::add-mask::$ks"
           keytool -genkeypair -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Temporary CI" \
             -keystore "$RUNNER_TEMP/ci.jks" -storepass "$ks" -keypass "$ks"
           printf 'storeFile=%s\nkeyAlias=ci\npassword=%s\n' "$RUNNER_TEMP/ci.jks" "$ks" > src-tauri/gen/android/keystore.properties
           npm run tauri -- android build --target aarch64 --apk --ci
-          git diff --exit-code -- src-tauri/Cargo.lock
+          git diff --exit-code -- ../Cargo.lock
       - name: Test SSH approval and cancellation on the JVM
         # Tauri generates the Gradle includes during the build above. These
         # local tests only need Kotlin, not another native build or an emulator.
@@ -104,18 +107,17 @@ jobs:
         run: ./gradlew :app:testUniversalDebugUnitTest --tests com.example.claudedeck.LoginGateTest -x :app:rustBuildUniversalDebug
       - name: Check the install identity and 16 KiB alignment
         run: |
-          tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-          "$tools/apksigner" verify "$apk"
-          "$tools/zipalign" -c -P 16 4 "$apk"
-          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
-          grep -F "package: name='com.example.claudedeck'" "$RUNNER_TEMP/badging"
-          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          node scripts/release-apk.mjs ci "$apk"
           version=$(node -p 'require("./package.json").version')
-          grep -F "versionName='$version'" "$RUNNER_TEMP/badging"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          out="$RUNNER_TEMP/android-herdr-arm64-ci"
+          mkdir "$out"
+          cp "$apk" "$out/Herdr-Remote-$version-Android-arm64-ci.apk"
+          (cd "$out" && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-herdr-arm64-ci
-          path: android/src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          path: ${{ runner.temp }}/android-herdr-arm64-ci/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 14
