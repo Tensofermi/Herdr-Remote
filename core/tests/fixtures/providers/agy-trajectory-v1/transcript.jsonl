@@ -1,0 +1,2 @@
+{"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>查看样例</USER_REQUEST><ADDITIONAL_METADATA>private"}
+{"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"已查看","tool_calls":[{"name":"read_file","args":{"path":"private"}}]}

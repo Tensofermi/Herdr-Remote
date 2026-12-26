@@ -1,0 +1,45 @@
+.hd-feed .hd-activity {
+  display:flex; align-items:baseline; gap:10px; color:var(--c-muted);
+  font-size:.83em; line-height:1.6; padding:3px 0;
+  overflow-wrap:anywhere; font-weight:400;
+}
+.hd-activity::before {
+  content:""; width:7px; height:7px; margin:0 2px; flex:none;
+  border:1.5px solid currentColor; border-radius:50%; transform:translateY(-.09em);
+}
+.hd-activity + .hd-message { margin-top:16px }
+.hd-message:has(+ .hd-activity) { margin-bottom:9px }
+.hd-reading .hd-latest.has-new {
+  width:auto; height:40px; display:flex; gap:6px; align-items:center; justify-content:center;
+  padding:0 14px; border-radius:24px; white-space:nowrap; font-size:14px;
+}
+.hd-feed .hd-part-note,.hd-live button {
+  display:flex; align-items:center; gap:7px; width:fit-content; max-width:100%;
+  color:var(--c-muted); font-size:14px; min-height:38px; height:auto;
+  padding:4px 9px; margin:4px -6px; border-radius:9px;
+}
+.hd-feed .hd-part-note { background:var(--c-hover); margin:10px auto }
+.hd-live button[aria-expanded=true] svg:last-child { transform:rotate(180deg) }
+.hd-live { margin:12px 0 2px }
+.hd-live small { display:block; color:var(--c-muted); font-size:12px; margin:0 4px 7px }
+.hd-live pre {
+  background:var(--c-code); color:var(--c-ink); border:1px solid var(--c-line);
+  font: .82em/1.6 var(--font-mono,monospace); padding:12px 14px;
+  border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto;
+  max-height:min(32vh,340px); min-height:56px; overscroll-behavior:contain;
+}
+.hd-reading.hd-verifying { display:flex; flex-direction:column }
+.hd-reading.hd-verifying .hd-feed { position:relative; inset:auto; flex:1; min-height:0 }
+.hd-reading button.hd-rechecking {
+  flex:none; margin:5px auto 10px;
+  width:max-content; max-width:92%; padding:8px 14px; color:var(--c-ink);
+  background:var(--c-panel); border:1px solid var(--c-line); border-radius:20px;
+  font-size:13px; box-shadow:0 2px 12px #0002;
+}
+.hd-live.hd-readonly {
+  position:absolute; inset:0; margin:0; display:flex; flex-direction:column;
+  padding:8px 14px; background:var(--c-bg);
+}
+.hd-live.hd-readonly pre {
+  max-height:none; flex:1; font-size:14px; user-select:text; -webkit-user-select:text;
+}

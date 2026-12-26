@@ -1,0 +1,10 @@
+{
+  "pid": 42,
+  "sessionId": "12345678-9abc-4def-8123-456789abcdef",
+  "cwd": "/sandbox/Claude",
+  "procStart": "9876543",
+  "version": "2.1.353",
+  "kind": "interactive",
+  "entrypoint": "sdk-cli",
+  "status": "busy"
+}

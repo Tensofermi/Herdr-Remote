@@ -1,0 +1,38 @@
+name: OpenSSH and Herdr
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['core/**', 'tools/ci/openssh.py', '.github/workflows/openssh.yml']
+  pull_request:
+    paths: ['core/**', 'tools/ci/openssh.py', '.github/workflows/openssh.yml']
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/registry
+          key: openssh-cargo-${{ hashFiles('core/Cargo.lock') }}
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked --manifest-path core/Cargo.toml
+      - name: Get Herdr v0.9.5 for Linux x86_64
+        # The launcher checks the pinned release SHA-256 before making it executable.
+        run: |
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 \
+            --output "$RUNNER_TEMP/herdr" \
+            https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
+      - name: Test native SSH, two clients, a shared PTY and device revocation
+        run: |
+          sshd=/usr/sbin/sshd
+          if [[ ! -x "$sshd" ]]; then
+            (cd "$RUNNER_TEMP" && apt-get download openssh-server && dpkg-deb -x openssh-server_*.deb ssh-test)
+            sshd="$RUNNER_TEMP/ssh-test/usr/sbin/sshd"
+          fi
+          python3 -I -B tools/ci/openssh.py --herdr "$RUNNER_TEMP/herdr" --sshd "$sshd"

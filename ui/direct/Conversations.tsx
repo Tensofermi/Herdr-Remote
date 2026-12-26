@@ -1,0 +1,656 @@
+import { readWarning } from './readWarnings';
+import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { Markdown } from '../components/Markdown';
+import { copyText } from '../lib/clipboard';
+import { scope, serverLabel } from './profiles';
+import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
+import type { History as Result, Message as Turn, Pane, PaneList } from './wire.generated';
+import {
+  combine, joinParts, mergeLatest, mergePrefetch, missingQuestion, pageCursor, planPrefetch,
+  samePage, sameTurn, type Mode,
+} from './historyPages';
+import { readable } from './content';
+import { Outline, type useReadSize } from './Outline';
+import { LiveOutput } from './LiveOutput';
+import { SpeechButton } from './Speech';
+import { stopSpeech } from './speechPlayer';
+
+export type { Pane } from './wire.generated';
+const panelKey = (p: Pane) => scope() + '/' + p.pane_id + '/' + p.terminal_id;
+export const identity = (p: Pane) => [panelKey(p),p.agent||'-',p.binding||'-'].join('/');
+// If the selected terminal briefly loses its binding, keep its reader and
+// draft keys. Every operation still uses the latest pane record.
+const selectedPane = (p:Pane,key:string) => identity(p)===key ||
+  (!p.binding && key.startsWith(panelKey(p)+'/'+(p.agent?p.agent+'/':'')));
+export const usable = (p?:Pane) => !!p?.binding && !!p.agent && (!p.launchState || p.launchState==='ready');
+const awaitingIdentity=(p:Pane)=>!p.binding||!!p.agent&&!usable(p);
+export const shellReady = (p?:Pane) => !!p?.binding && !p.agent && !!p.shell && !!p.shell_ready;
+export const target = (gen: number, p: Pane) => ({gen, paneId:p.pane_id, terminalId:p.terminal_id,binding:p.binding||null});
+export const name = (p: Pane) => ({codex:'Codex', agy:'AGY', claude:'Claude'}[p.agent || ''] || p.agent || '终端');
+export const status = (p: Pane) => awaitingIdentity(p) ? '正在核对会话' : shellReady(p) ? '等待命令' :
+  ({working:'正在处理', busy:'正在处理', idle:'空闲', blocked:'等待确认', done:'已完成'}[p.agent_status || ''] || '在线');
+const original = (p: Pane) => p.terminal_title_stripped?.trim() || p.cwd?.split('/').pop() || name(p);
+const alias = (p:Pane) => localStorage.getItem('herdr.alias.'+panelKey(p)) || '';
+const pinned = (p:Pane) => localStorage.getItem('herdr.pin.'+panelKey(p))==='1';
+export const label = (p:Pane) => alias(p) || original(p);
+
+export function useAgents(gen: number) {
+  // Direct mode belongs to one SSH connection only, never to a pane. A
+  // reconnect must require another explicit choice to enable PTY input.
+  const [directGen, setDirectGen] = useState(0);
+  const direct = !!gen && gen===directGen;
+  const [list, setList] = useState<Pane[]>([]);
+  const [selected, selectId] = useState('');
+  const [error, setError] = useState('');
+  const [drawer, setDrawer] = useState(true);
+  const [previewFor,preview] = useState('');
+  const [loading, setLoading] = useState(false);
+  const request = useRef(0);
+  const refreshing = useRef(false);
+  const last = useRef('');
+  const identified=useRef(new Map<string,string>());
+  const liveGen=useRef(gen);
+  liveGen.current=gen;
+  const isCurrent=()=>!!gen&&gen===liveGen.current;
+  function enterDirect(){
+    if(!isCurrent())return;
+    preview('');setDrawer(false);setDirectGen(gen);
+  }
+  function leaveDirect(){ setDirectGen(0); }
+  function choose(p: Pane) {
+    if(!isCurrent())return false;
+    leaveDirect();
+    if(!selectedPane(p,last.current))last.current = identity(p);
+    selectId(last.current);
+    preview('');
+    setDrawer(false);
+    return true;
+  }
+  async function refresh(silent = false) {
+    if (!isCurrent() || (silent && refreshing.current)) return;
+    refreshing.current=true;
+    const n = ++request.current;
+    if (!silent) setLoading(true);
+    try {
+      const data:PaneList = JSON.parse(await invoke<string>('herdr_panes', {gen}));
+      if (!isCurrent() || n !== request.current) return;
+      const all: Pane[] = data?.result?.panes;
+      if(!Array.isArray(all))throw new SyntaxError();
+      // A new process may accept its first prompt without a thread ID. Once
+      // identified, that same process must never fall back to process-only
+      // writes, even when it is not the currently selected pane.
+      const tracked=new Map<string,string>();
+      const panes = all.filter(p => p.pane_id && p.terminal_id).map(p=>{
+        const key=panelKey(p);
+        const known=identified.current.get(key);
+        if(known)tracked.set(key,known);
+        if(p.agent&&p.binding&&p.processBinding){
+          if(p.sessionId&&p.binding!==p.processBinding)tracked.set(key,p.processBinding);
+          else if(known===p.processBinding&&p.binding===known){
+            return {...p,binding:undefined,can_close:false,identityReason:'会话 ID 暂未确认'};
+          }
+        }
+        return p;
+      });
+      identified.current=tracked;
+      setList(panes);
+      const old = panes.find(p => selectedPane(p,last.current));
+      // Follow an initially unbound pane or a verified process gaining its
+      // first thread. A new binding always gets its own reader and draft.
+      const promoted = !old && panes.find(p=>p.agent && p.binding &&
+        (identity({...p,binding:undefined})===last.current ||
+         (p.processBinding && p.sessionId && identity({...p,binding:p.processBinding})===last.current)));
+      // A harness can exit back to Bash, or be started again from there.
+      // Stay on that terminal, keeping the two input identities separate.
+      const sameTerminal = !old && panes.find(p=>p.binding && last.current.startsWith(panelKey(p)+'/') &&
+        (p.shell || (usable(p) && last.current.startsWith(panelKey(p)+'/-/'))));
+      const nextTarget=promoted||sameTerminal;
+      if(nextTarget){
+        last.current=identity(nextTarget); selectId(last.current);
+      } else if (!old) {
+        const next = panes.find(p=>last.current.startsWith(panelKey(p)+'/')) ||
+          panes.find(p => p.focused && p.agent) || panes.find(p => p.agent) || panes[0];
+        if (last.current) setDrawer(true);
+        last.current = next ? identity(next) : '';
+        selectId(last.current);
+      }
+      setError(!panes.length ? '没有运行中的面板，稍后可刷新列表' : '');
+      return panes;
+    } catch (e) {
+      if (isCurrent() && n === request.current) setError(e instanceof SyntaxError
+        ? '无法解析会话列表，可从下方打开 Herdr 终端' : String(e));
+    } finally {
+      if (isCurrent() && n === request.current) {refreshing.current=false;setLoading(false);}
+    }
+  }
+  useEffect(() => {
+    if (!gen) { refreshing.current=false;setList([]); setError(''); setLoading(false); return; }
+    // Keep the original reading position while operating Herdr. The PTY
+    // remains usable even if no list RPC can complete.
+    if (direct) { refreshing.current=false;setLoading(false);return; }
+    void refresh();
+    const check = () => { if (!document.hidden) void refresh(true); };
+    const timer = window.setInterval(check, 8000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      ++request.current;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [gen,direct]);
+  const current=list.find(p=>selectedPane(p,selected));
+  const waiting=!!current&&awaitingIdentity(current);
+  const previewing=waiting&&previewFor===identity(current);
+  useEffect(()=>{if(!previewing&&previewFor)preview('')},[previewing,previewFor]);
+  useEffect(()=>{
+    if(!gen||!waiting||direct)return;
+    // Brief transitions recover promptly. Persistent ambiguity falls back
+    // to the normal poll instead of keeping a fast retry loop alive.
+    const retry=()=>{if(!document.hidden)void refresh(true);};
+    const first=window.setTimeout(retry,1200), second=window.setTimeout(retry,3600);
+    return ()=>{clearTimeout(first);clearTimeout(second)};
+  },[gen,selected,waiting,direct]);
+  const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
+  return { gen, list, isCurrent, current, viewKey:selected, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
+    choose, error, loading, refresh, drawer, setDrawer };
+}
+type Agents = ReturnType<typeof useAgents>;
+
+export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, recovery,rail, terminal}: {
+  terminal:()=>void;
+  agents:Agents; settings:()=>void; select:(p:Pane)=>boolean; blocked:boolean; recovery:LaunchRecovery;
+  notice:(msg:string)=>void; onClosed:(id:string)=>void;
+  rail?:{brand:ReactNode; footer:ReactNode; icon:(p:Pane)=>ReactNode};
+}) {
+  const [launch,setLaunch]=useState<'new'|'history'|null>(null);
+  const [confirming,confirmClose]=useState(false);
+  const [closing,setClosing]=useState(false);
+  const finishing=useRef(false);
+  const [q,setQ] = useState('');
+  const [editing,edit] = useState<Pane>();
+  const [title,rename] = useState('');
+  const [pin,setPin] = useState(false);
+  const start = useRef(0);
+  const live=editing && a.list.find(p=>identity(p)===identity(editing));
+  const closable=!blocked&&!!(live?.can_close && (shellReady(live) ||
+    (live.managed&&usable(live)&&['idle','done'].includes(live.agent_status||''))));
+  const reason=!live?'目标有变化，请重新选择。':live.close_reason ||
+    (live.agent&&!live.managed?'请先在助手中输入 /exit，回到空闲命令行后再关闭。':
+      live.agent?'助手忙碌或状态未确认，请稍后刷新。':'无法确认命令行空闲，请打开原始终端检查。');
+  const cancel=()=>{
+    if(finishing.current)return;
+    if(confirming)confirmClose(false);else edit(undefined);
+  };
+  useEffect(()=>{
+    if(!editing)return;
+    const back=(e:Event)=>{e.preventDefault();cancel();};
+    window.addEventListener('herdr-drawer-back',back);
+    return ()=>window.removeEventListener('herdr-drawer-back',back);
+  },[editing,confirming]);
+  async function finish() {
+    if(!live||!closable||!confirming||finishing.current||!a.isCurrent())return;
+    finishing.current=true;setClosing(true);
+    try {
+      await invoke('herdr_finish',target(a.gen,live));
+      if(!a.isCurrent())return;
+      const k=panelKey(live);
+      localStorage.removeItem('herdr.alias.'+k);
+      localStorage.removeItem('herdr.pin.'+k);
+      onClosed(panelKey(live));notice('已关闭终端，已保存的历史仍可恢复');
+    } catch(e) {
+      if(a.isCurrent())notice(String(e)+'。请刷新核对终端状态');
+    } finally {
+      finishing.current=false;
+      if(a.isCurrent()) {setClosing(false);confirmClose(false);edit(undefined);void a.refresh();}
+    }
+  }
+  const matches = a.list.filter(p => [name(p), label(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+    .sort((p,r)=>Number(pinned(r))-Number(pinned(p)));
+  const launcher=launch&&<div className="hd-overlay">
+    <SessionManager gen={a.gen} panes={a.list} current={a.current} history={launch==='history'}
+      refresh={a.refresh} select={p=>{const ok=select(p);if(ok&&rail)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
+  </div>;
+  if(launcher&&!rail)return launcher;
+  return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():a.setDrawer(false)}>
+    <aside className="hd-drawer" role={rail?'navigation':'dialog'} aria-label="会话列表" aria-modal={rail?undefined:true} onClick={e => e.stopPropagation()}
+      onTouchStart={e => { start.current=e.touches[0].clientX; }}
+      onTouchEnd={e => { if (!editing && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
+      <div className="hd-row">{rail?.brand||<strong>Herdr Remote</strong>}
+        <button aria-label="刷新列表" className="hd-push" onClick={() => a.refresh()}><RefreshCw size={19} className={a.loading?'hd-spin':''}/></button>
+        {!rail&&<button aria-label="关闭会话列表" onClick={() => a.setDrawer(false)}><X size={21}/></button>}
+      </div>
+      <label className="hd-search"><Search size={18}/><input type="search" placeholder="搜索会话" aria-label="搜索会话" value={q} onChange={e=>setQ(e.target.value)}/></label>
+      <div className="hs-actions">
+        <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('new')}><SquarePen size={18}/>新建会话</button>
+        <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('history')}><History size={18}/>历史会话</button>
+      </div>
+      <LaunchStatus recovery={recovery}/>
+      <h2>当前终端 <span>{matches.length}</span></h2>
+      <div className="hd-list">
+        {a.error && <p role="alert">{a.error}</p>}
+        {!matches.length && !a.error && <p>{a.loading ? '正在获取会话…' : '没有匹配的会话'}</p>}
+        {matches.map(p => <div className="hd-option" key={identity(p)}>
+          <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
+            {rail?.icon(p)}
+          <span className="hd-name">{pinned(p)&&<Pin size={14}/>}{label(p)}</span>
+          <span className="hd-meta"><i data-state={p.agent_status}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
+          </button>
+          <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>{edit(p);rename(alias(p));setPin(pinned(p));}}><MoreHorizontal size={20}/></button>
+        </div>)}
+      </div>
+      <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
+        disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
+        <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>
+      </button>
+      {rail?.footer||<button className="hd-device" disabled={blocked} onClick={settings}><span className="hd-dot"/><strong>{serverLabel()}</strong><Settings2 size={20} className="hd-push"/></button>}
+      {editing && <div className="hd-overlay hd-edit" onClick={cancel}>
+        <form onClick={e=>e.stopPropagation()} onSubmit={e=>{
+          e.preventDefault();
+          if(confirming||finishing.current)return;
+          const k=panelKey(editing);
+          if(title.trim()) localStorage.setItem('herdr.alias.'+k,title.trim()); else localStorage.removeItem('herdr.alias.'+k);
+          if(pin) localStorage.setItem('herdr.pin.'+k,'1'); else localStorage.removeItem('herdr.pin.'+k);
+          edit(undefined);
+        }}>
+          <b>{name(editing)} · {editing.pane_id}</b>
+          {confirming?<div className="hs-confirm">
+            <h3>关闭这个终端？</h3>
+            <p>{label(editing)}</p>
+            <p>将从手机和电脑的 Herdr 中关闭此终端，清除对应的本机草稿。已保存的聊天历史会保留。</p>
+            {editing.shell&&<p>此操作会退出 Bash。请确认电脑端也没有在使用这个终端。</p>}
+            {!closable&&<p>{reason}</p>}
+            <div className="hd-row">
+              <button type="button" disabled={closing} onClick={cancel}>取消</button>
+              <button type="button" className="hs-danger" disabled={!closable||closing} onClick={finish}>{closing?'正在关闭…':'确认关闭'}</button>
+            </div>
+          </div>:<>
+          <label>本机备注<input aria-label="本机备注" type="text" placeholder={original(editing)} value={title} onChange={e=>rename(e.target.value)} maxLength={64}/></label>
+          <label><input type="checkbox" checked={pin} onChange={e=>setPin(e.target.checked)}/> 置顶会话</label>
+          <div className="hs-close">
+            <button type="button" disabled={!closable} onClick={()=>confirmClose(true)}>关闭终端</button>
+            <small>{closable?'从当前终端列表中移除，保留聊天历史。':reason}</small>
+          </div>
+          <div className="hd-row"><button type="button" className="hd-push" onClick={cancel}>取消</button><button type="submit">保存</button></div>
+          </>}
+        </form>
+      </div>}
+    </aside>
+    {rail&&launcher}
+  </div>;
+}
+
+type Anchor = { key:string; part?:string; top:number; scroll:number; height:number };
+
+function anchor(el:HTMLElement):Anchor {
+  const top=el.getBoundingClientRect().top;
+  const row=Array.from(el.querySelectorAll<HTMLElement>('[data-turn],.hd-snapshot')).find(n=>n.getBoundingClientRect().bottom>top);
+  return {key:row?.dataset.turn||'',part:row?.dataset.part,top:row?row.getBoundingClientRect().top-top:0,
+    scroll:el.scrollTop,height:row?.offsetHeight||0};
+}
+function restore(node:HTMLElement,last:Anchor,resize=false){
+  const row=node.querySelector<HTMLElement>(last.key?'[data-turn="'+last.key+'"]':'.hd-snapshot') ||
+    (last.part?node.querySelector<HTMLElement>('[data-part="'+last.part+'"]'):null);
+  if(!row){node.scrollTop=last.scroll;return;}
+  // Prepending part of a single long answer changes both its first cursor
+  // and its Markdown layout. Anchor the existing text to the row's bottom.
+  const prepended=!resize&&((last.part&&row.dataset.turn!==last.key)||(!last.key&&last.height));
+  const added=prepended?row.offsetHeight-last.height:0;
+  const ratio=resize&&last.top<0&&last.height?row.offsetHeight/last.height:1;
+  node.scrollTop+=row.getBoundingClientRect().top-node.getBoundingClientRect().top-last.top*ratio+added;
+}
+
+type Media = ComponentType<{text:string}>;
+const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:Turn['role'];text:string;id:string;part?:string;media?:Media}) {
+  const [copied,setCopied]=useState(false);
+  if(role==='activity')return <div className="hd-activity" data-turn={id}>{text}</div>;
+  return <article className={'hd-message '+role} data-turn={id} data-part={part}>
+    {role==='user' ? <div>{text}</div> : <>
+      <Markdown text={readable(text)}/>
+      {MediaView && <MediaView text={text}/>}
+      <div className="hd-reply-actions">
+        <button aria-label="复制回复" className="hd-copy-answer" onClick={async()=>{
+          if(await copyText(text)){setCopied(true);setTimeout(()=>setCopied(false),1400);}
+        }}>{copied?<Check size={16}/>:<Copy size={16}/>}</button>
+        <SpeechButton/>
+      </div>
+    </>}
+  </article>;
+});
+
+export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,closeOutline,font,media,previewing}:{
+  gen:number;pane:Pane;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
+  outline:boolean;closeOutline:()=>void;font:ReturnType<typeof useReadSize>;previewing:boolean;
+  media?:Media;
+}) {
+  const el=useRef<HTMLDivElement>(null);
+  const [result,setResult]=useState<Result>();
+  const [warning,setWarning]=useState('');
+  const [error,setError]=useState('');
+  const [away,setAway]=useState(false);
+  const [news,setNews]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const sticky=useRef(true);
+  const position=useRef(0);
+  const scrollIntent=useRef(0);
+  const saved=useRef<Anchor>();
+  const destination=useRef('');
+  const [current,setCurrent]=useState('');
+  const lastPost=useRef(posted);
+  const lines=useRef(600);
+  const serial=useRef(0);
+  const pending=useRef(false);
+  const jumpRequest=useRef(0);
+  const queue=useRef(Promise.resolve());
+  const mounted=useRef(false);
+  const timer=useRef(0);
+  const burstUntil=useRef(0);
+  const lastTail=useRef<Turn|string>();
+  const shown=useRef<Result>();
+  const waiting=awaitingIdentity(pane);
+  const frozen=waiting&&(previewing||!!result?.messages.length);
+  useEffect(()=>{ if(paused||frozen) stopSpeech(); },[paused,frozen]);
+  useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
+  const source=pane.agent&&pane.binding?target(gen,pane):null;
+  const working=['working','busy','running'].includes(pane.agent_status||'');
+
+  function follow(on:boolean){
+    sticky.current=on;
+    setAway(!on);
+  }
+  function bottom(){
+    const node=el.current;
+    if(!node)return;
+    if(!sticky.current)follow(true);
+    node.scrollTop=node.scrollHeight;
+    position.current=node.scrollTop;
+  }
+  function locate(id:string){
+    const node=el.current;
+    const row=node?.querySelector<HTMLElement>('[data-turn="'+id+'"]');
+    if(!node||!row)return;
+    follow(false);
+    node.scrollTop+=row.getBoundingClientRect().top-node.getBoundingClientRect().top-12;
+    position.current=node.scrollTop;
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      row.firstElementChild?.animate([{backgroundColor:'#32665a'},{backgroundColor:'#303030'}],{duration:1300});
+    }
+  }
+
+  async function history(cursor:{around?:string;before?:string;after?:string},limit:number):Promise<Result>{
+    const raw=await invoke<string>('herdr_history',{...source,limit,...cursor});
+    return JSON.parse(raw);
+  }
+  function apply(data:Result,where?:Anchor,force=false){
+    setError('');
+    setWarning(readWarning(data.warning));
+    if(!force&&samePage(shown.current,data))return;
+    saved.current=where;
+    shown.current=data;
+    setResult(data);
+  }
+
+  // Only a latest-page response may advance this marker. Reading an older
+  // page or jumping to a question doesn't mean the agent has replied.
+  function observeTail(data:Result,display:boolean){
+    const next=data.messages.at(-1)??data.snapshot??undefined;
+    const old=lastTail.current;
+    const changed=old===undefined || (typeof old==='string'||typeof next==='string'
+      ? old!==next : !!next&&!sameTurn(old,next));
+    if(changed){
+      burstUntil.current=performance.now()+12_000;
+      if(old!==undefined&&!display)setNews(true);
+      lastTail.current=next;
+    }
+    if(display)setNews(false);
+  }
+
+  // Complete a split reply at a page edge when it fits. Bound the extra
+  // round trips and keep manual paging available even for very large text.
+  async function complete(data:Result,mode:Mode,valid:()=>boolean,question?:string) {
+    for(let i=0;i<3&&valid()&&!document.hidden;i++){
+      const plan=planPrefetch(data,mode,question);
+      if(!plan)break;
+      try{
+        const extra=await history(plan.cursor,plan.limit);
+        if(!valid())break;
+        const merged=mergePrefetch(data,extra,plan);
+        if(!merged)break;
+        data=merged;
+      }catch{break;} // The requested page is usable even if prefetch fails.
+    }
+    return data;
+  }
+
+  async function load(mode:Mode,valid:()=>boolean,intent:number,id?:string){
+    const node=el.current!;
+    const older=mode==='before',paging=older||mode==='after';
+    const previous=shown.current;
+    const turns=previous?.messages||[];
+    const probe=mode==='poll'&&!sticky.current;
+    const followLatest=()=>mode==='latest'&&intent===scrollIntent.current;
+    if(mode==='around'&&id){
+      const page=await history({around:id},40);
+      if(!valid())return;
+      if(!page.messages.some(t=>t.id===id&&t.role==='user'))throw new Error('未找到这条提问');
+      const data=await complete(page,mode,valid,id);
+      if(!valid())return;
+      follow(false);
+      destination.current=id;
+      apply(data,undefined,true);
+      closeOutline();
+      return;
+    }
+    const rows=older?Math.min(10000,lines.current+1000):lines.current;
+    let data:Result={messages:[],more:false};
+    if(source){
+      const cursor=paging?pageCursor(turns,older):{};
+      data=await history(cursor,paging?40:probe?1:36);
+      if(!valid())return;
+      setWarning(readWarning(data.warning));
+      if(paging&&previous&&turns.length){
+        data=combine(previous,data,older);
+      }else if(!data.messages.length&&turns.length){
+        setError('');return; // A temporary empty result cannot erase a good page.
+      }
+    }
+    if(!data.messages.length){
+      const raw=await invoke<string>('herdr_read',{...target(gen,pane),lines:rows});
+      if(!valid())return;
+      data={...data,messages:[],snapshot:raw||'面板暂无输出',more:raw.split('\n').length>=rows&&rows<10000};
+    }
+    lines.current=rows;
+    if(!paging){
+      // A reader may have scrolled while the request was on the wire.
+      const display=!probe&&(!previous||sticky.current||followLatest());
+      observeTail(data,display);
+      if(!display){setError('');return;}
+      // Returning to the tail may discard distant pages, but never discard
+      // the already loaded beginning of the reply we're about to render.
+      if(mode!=='latest'||data.messages[0]?.part?.index)data=mergeLatest(previous,data);
+      if(mode==='poll'&&samePage(previous,data)){setError('');return;}
+    }
+    // When opening a pane, don't hide a usable first page behind potentially
+    // slow history requests for the missing parts of a very long response.
+    const partial=!previous&&(!!data.messages[0]?.part?.index||missingQuestion(data));
+    if(partial)apply(data);
+    const full=await complete(data,mode,valid);
+    if(!valid())return;
+    if(paging||(partial&&!sticky.current)){
+      const where=anchor(node);
+      follow(false);
+      if(mode==='after'&&!full.newer)observeTail(full,true);
+      apply(full,where,true);
+    }else if(previous&&!sticky.current&&!followLatest()){
+      setNews(true);
+    }else{
+      apply(full,undefined,mode==='latest');
+    }
+  }
+
+  // One outstanding read per mounted timeline, including on-demand actions.
+  // An explicit action supersedes stale work, but does not start a second SSH
+  // channel until the in-flight request has settled.
+  const controls=useRef({plan,request,paused,frozen});
+  controls.current={plan,request,paused,frozen};
+  function plan(soon=false){
+    clearTimeout(timer.current);
+    if(!mounted.current||!gen||paused||frozen||pending.current||document.hidden)return;
+    const fast=working||performance.now()<burstUntil.current;
+    const delay=fast?1300:pane.agent?3000:5500;
+    timer.current=window.setTimeout(()=>void controls.current.request('poll'),soon?150:delay);
+  }
+  function request(mode:Mode,id?:string):Promise<void>{
+    if(!gen||!el.current||frozen||mode==='poll'&&(pending.current||paused||document.hidden))return Promise.resolve();
+    clearTimeout(timer.current);
+    const ticket=++serial.current;
+    const intent=scrollIntent.current;
+    const valid=()=>mounted.current&&ticket===serial.current;
+    const allowed=()=>valid()&&!controls.current.frozen&&(mode!=='poll'||(!controls.current.paused&&!document.hidden));
+    pending.current=true;
+    jumpRequest.current=mode==='around'?ticket:0;
+    if(mode!=='poll')setLoading(true);
+    const run=queue.current.then(async()=>{
+      try{
+        if(allowed())await load(mode,allowed,intent,id);
+      }catch(e){
+        if(!allowed())return;
+        if(mode==='around')throw e;
+        if(mode==='poll'&&shown.current&&!sticky.current)return;
+        setError(String(e));
+      }finally{
+        if(valid()){
+          pending.current=false;
+          jumpRequest.current=0;
+          setLoading(false);
+          controls.current.plan();
+        }
+      }
+    });
+    queue.current=run.catch(()=>{});
+    return run;
+  }
+
+  function latest(){
+    closeOutline();
+    if(!shown.current?.newer)bottom();
+    void request('latest');
+  }
+  async function jump(id:string){
+    if(!source)return;
+    if(shown.current?.messages.some(t=>t.id===id&&t.role==='user')){
+      ++serial.current;
+      pending.current=false;setLoading(false);
+      closeOutline();locate(id);
+      return;
+    }
+    await request('around',id);
+  }
+  useLayoutEffect(()=>{
+    const node=el.current;
+    if(!node)return;
+    if(!outline){
+      if(jumpRequest.current&&jumpRequest.current===serial.current){
+        ++serial.current;pending.current=false;setLoading(false);
+      }
+      jumpRequest.current=0;
+      return;
+    }
+    const questions=Array.from(node.querySelectorAll<HTMLElement>('.user[data-turn]'));
+    const line=node.getBoundingClientRect().top+node.clientHeight*.32;
+    const current=sticky.current?questions.at(-1):questions.reverse().find(q=>q.getBoundingClientRect().top<=line);
+    setCurrent(current?.dataset.part||current?.dataset.turn||'');
+  },[outline]);
+  useLayoutEffect(()=>{
+    const node=el.current;
+    if(!node)return;
+    const last=sticky.current?null:anchor(node);
+    node.style.fontSize=font.value+'px';
+    if(last){restore(node,last,true);position.current=node.scrollTop;}else bottom();
+  },[font.value]);
+  useLayoutEffect(()=>{
+    const node=el.current;
+    if(!node||!result)return;
+    if(destination.current){
+      locate(destination.current);destination.current='';return;
+    }
+    const last=saved.current;
+    if(!last){bottom();return;}
+    restore(node,last);
+    position.current=node.scrollTop;
+    saved.current=undefined;
+  },[result]);
+  useEffect(()=>{
+    mounted.current=true;
+    const node=el.current!;
+    const observer=new ResizeObserver(()=>{if(sticky.current)bottom();});
+    observer.observe(node);observer.observe(node.firstElementChild!);
+    const visible=()=>controls.current.plan(true);
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{
+      mounted.current=false;++serial.current;pending.current=false;
+      clearTimeout(timer.current);observer.disconnect();
+      document.removeEventListener('visibilitychange',visible);
+    };
+  },[]);
+  useEffect(()=>{
+    if(frozen){
+      ++serial.current;pending.current=false;jumpRequest.current=0;
+      setLoading(false);setError('');clearTimeout(timer.current);
+      return;
+    }
+    const sent=posted!==lastPost.current;
+    lastPost.current=posted;
+    if(sent)burstUntil.current=performance.now()+12_000;
+    void controls.current.request(sent?'latest':'refresh');
+  },[refresh,posted,gen,pane.agent,frozen]);
+  useEffect(()=>{controls.current.plan(true);},[paused,working]);
+
+  const turns=useMemo(()=>joinParts(result?.messages||[]),[result]);
+  const locked=loading||frozen;
+  return <><div className={'hd-reading'+(waiting&&!previewing?' hd-verifying':'')}>
+    <div ref={el} className="hd-feed" style={previewing?{visibility:'hidden'}:undefined} onScroll={e=>{
+      const node=e.currentTarget;
+      const gap=node.scrollHeight-node.scrollTop-node.clientHeight;
+      const delta=node.scrollTop-position.current;
+      position.current=node.scrollTop;
+      // A rendering pass can increase scrollHeight before its resize observer
+      // fires. Only upward motion, not a growing gap, cancels auto-follow.
+      if(delta<0&&gap>20){
+        ++scrollIntent.current;
+        if(sticky.current)follow(false);
+      }
+      else if(!sticky.current&&!result?.newer&&delta>0&&gap<12){
+        follow(true);controls.current.plan(true);
+      }
+    }}>
+      <div className="hd-transcript">
+        {result?.more&&<button className="hd-older" disabled={locked} onClick={()=>void request('before')}>加载更早</button>}
+        {warning?<p role="status">{warning} <button onClick={()=>void request('refresh')}>刷新</button></p>:result?.limited&&<small>已显示最近可获取的记录</small>}
+        {error&&<p role="alert">{error} <button onClick={()=>void request('refresh')}>重试</button></p>}
+        {!result&&!error&&<p className="hd-wait">正在读取对话…</p>}
+        {result?.snapshot&&<><div className="hd-fallback">{shellReady(pane)?'Bash · 命令将在此终端执行':pane.agent?'仅有终端输出':'终端输出'}</div><div className="hd-snapshot">{result.snapshot}</div></>}
+        {!pane.agent&&!shellReady(pane)&&pane.binding&&<button className="hd-blocked" onClick={openTerminal}>打开原始终端操作</button>}
+        {turns.map(({role,text,id,part,end})=><Fragment key={part?.id||id}>
+          {part&&part.index>0&&<button className="hd-part-note" disabled={locked||!result?.more} onClick={()=>void request('before')}>
+            长消息 · 从第 {part.index+1} 段开始，加载前段</button>}
+          <Message role={role} text={text} id={id} part={part?.id} media={media}/>
+          {part&&end!==undefined&&end+1<part.count&&<button className="hd-part-note" disabled={locked||!result?.newer} onClick={()=>void request('after')}>
+            长消息 · 已到第 {end+1} / {part.count} 段，加载后续分段</button>}
+        </Fragment>)}
+        {result?.newer&&<button className="hd-older" disabled={locked} onClick={()=>void request('after')}>加载后续</button>}
+        {!result?.newer&&working&&<div className="hd-working">正在处理…</div>}
+        {usable(pane)&&pane.agent_status==='blocked'&&<button className="hd-blocked" onClick={openTerminal}>等待确认，打开终端查看</button>}
+        {usable(pane)&&!!turns.length&&!result?.newer&&<LiveOutput gen={gen} pane={pane} paused={paused}/>}
+      </div>
+    </div>
+    {previewing?<LiveOutput gen={gen} pane={pane} paused={paused} screen/>:
+    waiting?<button className="hd-rechecking" onClick={openTerminal}>{pane.identityReason||'正在自动核对会话'} · 查看只读终端</button>:
+    (away||result?.newer||news)&&<button className={'hd-latest'+(news?' has-new':'')} aria-label="回到最新" onClick={latest}>
+      <ArrowDown size={22}/>{news&&<span>有新进展</span>}</button>}
+  </div>
+  {outline&&<Outline source={source} active={current} visible={turns.filter(t=>t.role==='user').map(t=>({id:t.part?.id||t.id,text:t.text}))}
+    font={font} close={closeOutline} jump={jump} latest={latest}/>}
+  </>;
+}

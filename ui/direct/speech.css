@@ -1,0 +1,34 @@
+.hd-reply-actions, .hd-speech-form > div, .hd-speech-question, .hd-speech-settings summary,
+.hd-reply-actions [role=status], .hd-speech-form [role=status] {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px;
+}
+.hd-reply-actions {
+  color:var(--c-muted); font-size:14px; margin:4px 0 0 -7px;
+}
+.hd-reply-actions .hd-copy-answer, .hd-reply-actions button {
+  margin:0; padding:0 9px; min-height:36px;
+}
+.hd-speech-settings {
+  border-bottom:1px solid var(--c-line);
+}
+.hd-speech-settings summary {
+  gap:9px; min-height:52px; cursor:pointer; list-style:none;
+}
+.hd-speech-settings summary::-webkit-details-marker { display:none }
+.hd-speech-settings summary svg:last-child { margin-left:auto }
+.hd-speech-settings[open] summary svg:last-child { transform:rotate(90deg) }
+.hd-speech-form { padding-bottom:12px; font-size:14px }
+.hd-speech-form > div { margin-top:8px }
+.hd-speech-form label { display:block }
+.hd-speech-form label small[role=status] { float:right }
+.hd-speech-form input[type=password] {
+  display:block; box-sizing:border-box; width:100%; min-height:41px; margin-top:7px; padding:0 10px;
+  color:inherit; border:1px solid var(--c-line); border-radius:9px; background:var(--c-panel);
+}
+.hd-speech-form button, .hd-speech-question button {
+  padding:0 11px; background:var(--c-hover); border-radius:18px; font-size:14px;
+}
+.hd-speech-form button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor }
+.hd-speech-question { flex-basis:100%; margin-left:7px }
+.hd-speech-question p { width:100% }
+.hd-speech-question button:first-of-type { background:var(--c-ink); color:var(--c-bg) }

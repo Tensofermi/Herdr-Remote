@@ -1,0 +1,32 @@
+.srv { --srv-line:color-mix(in srgb,currentColor 18%,transparent); display:grid; min-width:0; gap:9px; font-size:14px; line-height:1.55; overflow-wrap:anywhere; color:inherit }
+.srv>* { min-width:0 }
+.srv .srv-top,.srv .srv-actions,.srv button { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+.srv .srv-top { justify-content:space-between; font-size:18px }
+.srv form,.srv label,.srv .srv-challenge { display:grid; gap:6px; min-width:0 }
+.srv label,.srv summary,.srv small { font-size:13px; font-weight:normal; opacity:.87 }
+.srv .srv-grid { display:grid; grid-template-columns:minmax(0,1fr) 88px; gap:10px }
+.srv input,.srv select { font:inherit; font-size:15px; color:inherit; background:transparent; min-width:0; width:100%; padding:10px; border:1px solid var(--srv-line); border-radius:10px; text-overflow:ellipsis }
+.srv select { background:var(--surface,var(--c-panel)) }
+.srv button { width:auto; background:transparent; border-radius:9px; font:inherit; font-size:14px; padding:6px 10px; min-height:36px; border:1px solid transparent; color:inherit; cursor:pointer }
+.srv button.srv-cta { background:var(--tint,var(--pine)); color:var(--green,white); font-weight:600; justify-content:center; padding-inline:15px }
+.srv button:disabled { opacity:.45; cursor:default }
+.srv button:enabled:hover { border-color:currentColor }
+.srv :focus-visible { outline:2px solid currentColor; outline-offset:1px }
+.srv details { border:none; padding:0; margin:0 }
+.srv details summary { display:flex; gap:6px; cursor:pointer; padding:6px 0; align-items:center; min-height:32px }
+.srv summary::after { content:'⌄'; margin-left:auto }
+.srv details[open] summary::after { transform:rotate(180deg) }
+.srv code { font-size:12px; display:block; white-space:normal; overflow-wrap:anywhere; user-select:text; line-height:1.65 }
+.srv [role=alert] { color:var(--danger,#ff9087) }
+.hd-setup .srv { background:var(--c-panel); color:var(--c-ink); border:1px solid var(--c-line); padding:14px 16px; border-radius:18px; margin-bottom:16px }
+.hd-setup .srv button { min-height:44px }
+.hd-setup .srv input { font-size:16px }
+.hd-setup .srv summary svg { margin-left:0; transform:none }
+.hd-setup .srv .srv-top strong { font-size:17px }
+.hd-setup .srv .srv-actions { gap:3px }
+.hd-setup .srv .srv-actions button { padding:5px 9px }
+.serverbar div,.auth { min-width:0 }
+.serverbar b,.hd-device strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.access .authlabel { margin-top:20px }
+
+.srv .srv-dirs {display:grid; min-width:0; gap:9px; margin-block:12px 6px}

@@ -1,0 +1,12 @@
+{
+  "type": "userMessage",
+  "id": "fixture-item",
+  "clientId": null,
+  "content": [
+    {
+      "type": "text",
+      "text": "hello fixture",
+      "text_elements": []
+    }
+  ]
+}

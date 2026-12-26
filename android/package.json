@@ -1,0 +1,15 @@
+{
+  "name": "herdr-romote-android",
+  "private": true,
+  "version": "0.5.2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/katex-guard.mjs && tsc -b && vite build",
+    "math-check": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/math-check.mjs",
+    "typecheck": "tsc -b --noEmit",
+    "tauri": "tauri",
+    "test:connection": "node --test tests/herdr-connection.cjs",
+    "test:ui": "node tests/herdr-android.cjs --production"
+  }
+}

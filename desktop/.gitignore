@@ -1,0 +1,4 @@
+dist/
+*.tsbuildinfo
+src-tauri/gen/
+src-tauri/.tauri/

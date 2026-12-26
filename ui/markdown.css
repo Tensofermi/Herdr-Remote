@@ -1,0 +1,55 @@
+.prose-chat { line-height: 1.7; overflow-wrap: anywhere; }
+.prose-chat p { margin: 0.5em 0; }
+.prose-chat ul, .prose-chat ol { margin: 0.4em 0; padding-left: 1.5em; }
+.prose-chat ul { list-style: disc; }
+.prose-chat ol { list-style: decimal; }
+.prose-chat ul ul { list-style: circle; }
+.prose-chat li { margin: 0.2em 0; }
+.prose-chat h1, .prose-chat h2, .prose-chat h3 { font-weight: 600; margin: 1em 0 0.4em; }
+.prose-chat h1 { font-size: 1.3em; }
+.prose-chat h2 { font-size: 1.15em; }
+.prose-chat h3 { font-size: 1.02em; }
+.prose-chat a { color: #2f6fb3; text-decoration: none; }
+.prose-chat a:hover { text-decoration: underline; }
+.prose-chat code { font-family: var(--font-mono); font-size: 0.86em; background: var(--c-hover); padding: 0.1em 0.35em; border-radius: 4px; }
+.prose-chat pre { background: var(--c-panel); border: 1px solid var(--c-line); border-radius: 8px; padding: 0.8em 1em; overflow-x: auto; margin: 0.6em 0; }
+.prose-chat .code-block { background: var(--c-code); border-radius: 10px; margin: 0.7em 0; overflow: hidden; }
+.prose-chat .code-block pre { background: none; border: 0; border-radius: 0; margin: 0; padding: 0 1.1em 0.85em; }
+.prose-chat pre code { background: none; padding: 0; font-size: 0.84em; }
+.prose-chat .table-scroll { overflow-x: auto; max-width: 100%; margin: 0.6em 0; overscroll-behavior-x: contain; }
+.prose-chat table { border-collapse: collapse; font-size: 0.93em; }
+/* Cells break between words only (not inside "0.155"); short ones not at all
+   (td.cell-nowrap, mdconfig.ts), long ones keep a readable width. */
+.prose-chat th, .prose-chat td { border: 1px solid var(--c-line); padding: 0.35em 0.7em; text-align: left; overflow-wrap: normal; min-width: 7em; }
+.prose-chat td.cell-nowrap, .prose-chat th.cell-nowrap { min-width: 0; }
+.prose-chat .cell-nowrap, .prose-chat .cell-nowrap * { white-space: nowrap !important; }
+.prose-chat th { background: var(--c-hover); font-weight: 600; }
+.prose-chat blockquote { border-left: 3px solid var(--c-line); margin: 0.5em 0; padding-left: 0.9em; color: var(--c-muted); }
+.prose-chat blockquote.md-alert { color: inherit; border-left-color: var(--alert, #2f6fb3); padding: 0.1em 0 0.1em 0.9em; }
+.prose-chat .md-alert-title { margin: 0.2em 0 0.1em; font-weight: 600; font-size: 0.92em; color: var(--alert, #2f6fb3); }
+.prose-chat .md-alert-tip { --alert: #2e8b57; }
+.prose-chat .md-alert-important { --alert: #8250df; }
+.prose-chat .md-alert-warning { --alert: #b7791f; }
+.prose-chat .md-alert-caution { --alert: #c4554d; }
+.prose-chat kbd { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.85em; padding: 0.05em 0.35em; border: 1px solid var(--c-line); border-bottom-width: 2px; border-radius: 4px; }
+.prose-chat mark { background: rgba(250, 204, 21, 0.35); color: inherit; border-radius: 2px; }
+.prose-chat hr { border: none; border-top: 1px solid var(--c-line); margin: 1em 0; }
+/* KaTeX: a wide display formula scrolls by itself instead of widening the page. */
+.prose-chat .katex-display { overflow-x: auto; overflow-y: hidden; margin: 0.45em 0 0.6em; padding: 0.3em 0 0.15em; } /* top: room for accents (\tilde P) above tall letters, which overflow-y would cut */
+/* At most 16px: Android WebView enlarges text by the phone's font size
+   setting, linearly up to 16px and less above it, so a formula base over 16px
+   grew less than its sub/superscripts, which then overlapped and broke lines. */
+.prose-chat .katex { font-size: min(1.06em, 16px); }
+/* An inline formula with the punctuation next to it (mdconfig.ts): no line break
+   between them; the formula still breaks inside (.math-head). */
+.prose-chat .math-nowrap { white-space: nowrap; }
+.prose-chat .math-nowrap > .katex { white-space: normal; }
+.prose-chat .math-close > .katex, .prose-chat .math-close > .katex > .katex-html { white-space: nowrap; }
+.prose-chat .math-head { white-space: normal; }
+
+/* highlight.js, muted palette that works on both themes */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #b4552d; }
+.hljs-string, .hljs-attr { color: #5f8a4f; }
+.hljs-number, .hljs-literal { color: #2f6fb3; }
+.hljs-comment { color: var(--c-faint); font-style: italic; }
+.hljs-title, .hljs-section { color: #8a5cb8; }

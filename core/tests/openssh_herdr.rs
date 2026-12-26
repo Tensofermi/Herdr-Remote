@@ -1,0 +1,209 @@
+//! Linux-only test launched in a private working directory by tools/ci/openssh.py.
+#![cfg(target_os = "linux")]
+
+use herdr_core::{probe, test_connection, DeviceSecret, Profile, Sessions, TerminalEvents};
+use serde_json::Value;
+use std::{
+    env, fs,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::sleep;
+
+#[derive(Clone, Default)]
+struct Events(Arc<Mutex<Vec<u8>>>);
+impl TerminalEvents for Events {
+    fn data(&self, _: u64, bytes: &[u8]) -> bool {
+        let mut output = self.0.lock().unwrap();
+        if output.len() < 1024 * 1024 {
+            output.extend_from_slice(bytes);
+        }
+        true
+    }
+
+    fn closed(&self, _: u64, _: String) {}
+}
+
+impl Events {
+    async fn visible(&self, marker: &str) {
+        for _ in 0..50 {
+            if self
+                .0
+                .lock()
+                .unwrap()
+                .windows(marker.len())
+                .any(|part| part == marker.as_bytes())
+            {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("PTY did not render {marker}");
+    }
+}
+
+fn device(n: usize) -> DeviceSecret {
+    DeviceSecret::new(fs::read_to_string(format!("device{n}")).unwrap())
+}
+
+async fn screen(client: &Sessions, pane: &str, term: &str, marker: &str) {
+    for _ in 0..50 {
+        let text = client
+            .read(1, pane.into(), term.into(), None, Some(50))
+            .await
+            .unwrap();
+        if text.contains(marker) {
+            return;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    panic!("Herdr did not display the test marker {marker}");
+}
+
+async fn panel(client: &Sessions, id: &str) -> Value {
+    let response: Value = serde_json::from_str(&client.panes(1).await.unwrap()).unwrap();
+    response["result"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pane| pane["pane_id"] == id)
+        .expect("missing native pane")
+        .clone()
+}
+
+#[tokio::test]
+#[ignore = "requires tools/ci/openssh.py with pinned Herdr and temporary OpenSSH"]
+async fn openssh_herdr() {
+    let home = env::current_dir().unwrap();
+    assert!(home
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("herdr-ci-"));
+    assert_eq!(home, std::path::Path::new(&env::var("HOME").unwrap()));
+    let id = env::var("TEST_PANEL").unwrap();
+    let profile = Profile {
+        host: "127.0.0.1".into(),
+        port: env::var("TEST_PORT").unwrap().parse().unwrap(),
+        user: env::var("USER").unwrap(),
+        pin: env::var("TEST_PIN").unwrap(),
+        herdr_path: home.join("herdr").to_str().unwrap().into(),
+        next_pin: None,
+        work_dirs: Default::default(),
+    };
+    assert_eq!(probe(&profile).await.unwrap(), profile.pin);
+    let mut wrong = profile.clone();
+    wrong.pin = format!("SHA256:{}", "a".repeat(43));
+    assert!(test_connection(device(1), &wrong)
+        .await
+        .unwrap_err()
+        .contains("不匹配"));
+    for n in 0..3 {
+        test_connection(device(n), &profile).await.unwrap();
+    }
+    println!("PASS host identity and independent SSH keys");
+
+    let first = Arc::new(Sessions::default());
+    let second = Arc::new(Sessions::default());
+    let screens = [Events::default(), Events::default()];
+    let mut term = String::new();
+    for (index, client) in [&first, &second].into_iter().enumerate() {
+        client
+            .open(
+                screens[index].clone(),
+                device(index + 1),
+                90,
+                30,
+                1,
+                profile.clone(),
+            )
+            .await
+            .unwrap();
+        let report = serde_json::to_value(client.diagnose(1).await.unwrap()).unwrap();
+        for check in ["herdr", "socket"] {
+            assert!(report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == check && row["state"] == "ok"));
+        }
+        let pane = panel(client, &id).await;
+        let terminal = pane["terminal_id"].as_str().unwrap();
+        screen(client, &id, terminal, "native-42").await;
+        // The side channel can be ready before Herdr has attached the PTY.
+        screens[index].visible("native-42").await;
+        if index == 0 {
+            term = terminal.into();
+            let binding = pane["binding"]
+                .as_str()
+                .expect("expected an idle Bash prompt");
+            client
+                .send(
+                    1,
+                    id.clone(),
+                    term.clone(),
+                    binding.into(),
+                    "echo client-$((11+20))".into(),
+                    true,
+                )
+                .await
+                .unwrap();
+        } else {
+            assert_eq!(terminal, term);
+            screen(client, &id, terminal, "client-31").await;
+        }
+    }
+    println!("PASS both clients share the native pane and terminal");
+
+    let starts = fs::metadata("python-starts").unwrap().len();
+    assert!(starts > 0);
+    fs::write("no-python", []).unwrap();
+    for _ in 0..3 {
+        assert_eq!(panel(&second, &id).await["terminal_id"], term);
+    }
+    let stale = second
+        .read(1, id.clone(), term.clone(), Some("f".repeat(64)), Some(50))
+        .await
+        .unwrap_err();
+    assert!(stale.contains("target_changed"));
+    screen(&second, &id, &term, "client-31").await;
+    assert_eq!(fs::metadata("python-starts").unwrap().len(), starts);
+    println!("PASS persistent reader and stale identity rejection");
+
+    first
+        .write(
+            1,
+            "read -r -p \"choice-$((3+4))? \" answer; echo accepted-$answer\r".into(),
+        )
+        .await
+        .unwrap();
+    screen(&second, &id, &term, "choice-7?").await;
+    screens[1].visible("choice-7?").await;
+    // The control socket is unavailable while Herdr's PTY stays connected.
+    let socket = ".config/herdr/herdr.sock";
+    let paused = ".config/herdr/herdr.sock.paused";
+    fs::rename(socket, paused).unwrap();
+    let failed = second.panes(1).await;
+    let answer = second.write(1, "yes-ci\r".into()).await;
+    screens[1].visible("accepted-yes-ci").await;
+    fs::rename(paused, socket).unwrap();
+    assert!(failed.is_err());
+    answer.unwrap();
+    assert_eq!(panel(&second, &id).await["terminal_id"], term);
+    screen(&first, &id, &term, "accepted-yes-ci").await;
+    println!("PASS interactive PTY during control socket outage and recovery");
+
+    first.close(1);
+    second.close(1);
+    let retained = [0, 2].map(|n| fs::read_to_string(format!("device{n}.pub")).unwrap());
+    fs::write("authorized_keys", retained.concat()).unwrap();
+    for n in 0..3 {
+        let login = test_connection(device(n), &profile).await;
+        if n == 1 {
+            assert!(login.unwrap_err().contains("未接受"));
+        } else {
+            login.unwrap();
+        }
+    }
+    println!("PASS revocation affected only the selected device on fresh logins");
+}

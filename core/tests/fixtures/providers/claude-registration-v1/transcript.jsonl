@@ -1,0 +1,2 @@
+{"sessionId":"12345678-9abc-4def-8123-456789abcdef","type":"user","message":{"role":"user","content":"查看样例"}}
+{"sessionId":"12345678-9abc-4def-8123-456789abcdef","type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"已查看"},{"type":"tool_use","name":"Read","input":{"path":"private"}}]}}

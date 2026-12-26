@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "../../ui/markdown.css";
+@source "../../ui";
+
+@theme {
+  --color-bg: var(--c-bg);
+  --color-side: var(--c-side);
+  --color-panel: var(--c-panel);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-line: var(--c-line);
+  --color-hover: var(--c-hover);
+  --color-accent: #d97757;
+  --color-accent-soft: var(--c-accent-soft);
+  --color-danger: #c4554d;
+  --color-ok: #5f8a4f;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+}
+
+:root {
+  --c-bg: #faf9f5;
+  --c-side: #f3f1ea;
+  --c-panel: #ffffff;
+  --c-ink: #1f1e1c;
+  --c-muted: #6f6d66;
+  --c-faint: #a3a19a;
+  --c-line: #e6e3d9;
+  --c-hover: #ebe8de;
+  --c-accent-soft: #f6e3da;
+  --c-code: #f1eee6;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-bg: #262624;
+    --c-side: #1f1e1d;
+    --c-panel: #30302e;
+    --c-ink: #f2f0e8;
+    --c-muted: #b0aea5;
+    --c-faint: #7c7a73;
+    --c-line: #3b3a37;
+    --c-hover: #34332f;
+    --c-accent-soft: #4a3229;
+    --c-code: #1f1e1d;
+    color-scheme: dark;
+  }
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--c-bg);
+  color: var(--c-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+
+* { scrollbar-width: thin; scrollbar-color: var(--c-line) transparent; }
+
+/* Phone shell: clear of the status bar and the navigation bar; the Android
+   activity adds .kb-open while the keyboard (which covers that bar) is up. */
+:root {
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--sys-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--sys-bottom, 0px));
+}
+:root.kb-open { --safe-bottom: 0px; }
+.mobile-root { padding-top: var(--safe-top); padding-bottom: max(var(--safe-bottom), var(--kb-overlap, 0px)); }
+
+/* Native checkboxes left in dialogs and forms: theme colour and a steady size. */
+input[type="checkbox"] { accent-color: var(--color-accent); width: 15px; height: 15px; flex-shrink: 0; }

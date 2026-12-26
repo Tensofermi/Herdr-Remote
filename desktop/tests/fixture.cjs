@@ -1,0 +1,233 @@
+// Runs in Chromium before the app loads. No Tauri runtime, keys or SSH are involved.
+module.exports = function install({system,blocked,blank}) {
+  if(!blank&&!localStorage.getItem('herdr.servers.v1')) localStorage.setItem('herdr.servers.v1',JSON.stringify({
+    selected:'demo', profiles:[{id:'demo',host:'server.test',port:22,user:'demo',herdrPath:''}],pins:{'server.test:22':'SHA256:'+'A'.repeat(43)}
+  }))
+  const state = window.qa = {
+    system: Array.isArray(system)?system:system?[system]:[],
+    gen: 0, connected: false, pub: null, copied: '', failUpload: '', hold: '',
+    calls: [], errors: [], completed: [], pageSize:500, liveText:'',
+  }
+  const fail = message => {
+    state.errors.push(message)
+    throw new Error(message)
+  }
+  const hex = n => n.toString(16).padStart(64,'0')
+  const uuid = n => '12345678-9abc-4321-8123-' + String(n).padStart(12,'0')
+  const agents = {cx:'codex', gm:'agy', cc:'claude'}
+  const panes = []
+  const turns = new Map()
+  function addPane(kind, title, extra = {}) {
+    const n = panes.length + 1
+    const p = {
+      pane_id:'w4:p'+n, terminal_id:'term_'+String(n).padStart(14,'0'),
+      workspace_id:'w4', tab_id:'w4:t'+n, agent:agents[kind], agent_status:'idle',
+      focused:n===1, revision:1, binding:hex(n), processBinding:hex(100+n),
+      terminal_title_stripped:title, terminal_title:title, sessionId:uuid(n),
+      cwd:'/srv/demo/demo', foreground_cwd:'/srv/demo/demo', ...extra,
+    }
+    panes.push(p)
+    const rows = []
+    const turn = (role,text) => rows.push({id:hex(n*1000 + rows.length),role,text})
+    if (n !== 4) {
+      for (let i=1; i<=60; i++) {
+        turn('user', title+' · 第 '+i+' 次检查')
+        turn('assistant','已核对本轮改动，所有样例均通过。')
+      }
+      if (n===1) {
+        turn('user','如何判断新版本的预测误差是否达标？')
+        turn('assistant', [
+          '可以比较验证集上的均方误差。误差越小，预测值与实际值越接近。',
+          '$$\nMSE = \\frac{1}{n}\\sum_{i=1}^n(y_i-\\hat y_i)^2\n$$',
+          '| 版本 | 验证样本 | 均方误差 |\n| --- | ---: | ---: |\n| 基线 | 1,200 | 0.089 |\n| 当前 | 1,200 | 0.064 |',
+          '在同一批样本上，误差下降了 **28%**。上线前建议再按地区和时段分别检查一次。',
+          '图表已保存到 /srv/demo/Codex/plot.png',
+        ].join('\n\n'))
+      }
+    }
+    turns.set(p.pane_id,rows)
+    return p
+  }
+  addPane('cx','预测误差分析',{cwd:'/srv/demo/Codex',foreground_cwd:'/srv/demo/Codex'})
+  addPane('gm','清理数据集')
+  addPane('gm','清理数据集',{agent_status:blocked?'blocked':'idle'})
+  const claude=addPane('cc','导入历史记录')
+  // Empty in the fallback scenario. Tests can append records while the same
+  // pane is mounted, or split one answer across a deliberately small window.
+  const rows=turns.get(claude.pane_id)
+  window.claudeLog={
+    pane:claude, rows,
+    append(role,text,part) {
+      const id=hex(4000+rows.length)
+      rows.push({id,role,text,part})
+      return id
+    },
+    split(pieces) {
+      const id=hex(4000+rows.length)
+      pieces.forEach((text,index)=>this.append('assistant',text,{id,index,count:pieces.length}))
+      return id
+    },
+  }
+  const saved = Object.fromEntries(Object.entries(agents).map(([kind,agent],i)=>{
+    const p = panes.find(x=>x.agent===agent)
+    return [kind, ['季度报告','季度报告','已打开的会话','其他进程正在使用'].map((title,j)=>({
+      title, id:j===2?p.sessionId:uuid(100+10*i+j), updated:1797500000-60*j, busy:j===3,
+      paneId:j===2?p.pane_id:null, terminalId:j===2?p.terminal_id:null,
+    }))]
+  }))
+  function history(args) {
+    const {paneId,outline} = args
+    const limit=Math.min(args.limit,state.pageSize)
+    const rows = turns.get(paneId)
+    const dirs = ['before','after','around'].filter(k=>args[k]!=null)
+    if (dirs.length + Number(!!outline)>1 || !Number.isInteger(limit) || limit<=0) fail('invalid history query')
+    if (outline) return {prompts:rows.filter(t=>t.role==='user'&&!t.part?.index).map(({id,text})=>({id,text})),limited:false}
+    const dir = dirs[0]
+    const at = dir ? rows.findIndex(t=>t.id===args[dir]) : rows.length
+    if (at<0) fail('unknown history anchor')
+    const start = dir==='around' ? Math.max(0,at-Math.min(4,limit-1)) : dir==='after' ? at+1 : Math.max(0,at-limit)
+    const end = dir==='around'||dir==='after' ? Math.min(rows.length,start+limit) : at
+    return {messages:rows.slice(start,end),more:start>0,newer:end<rows.length,limited:false}
+  }
+  const launched = new Set()
+  function launch({requestId,sessionId,kind,workspaceId}) {
+    if (!/^[a-f0-9]{32}$/.test(requestId) || launched.has(requestId) || workspaceId!=='w4') fail('invalid or repeated launch')
+    launched.add(requestId)
+    const row = saved[kind].find(s=>s.id===sessionId)
+    if (sessionId!==null && (!row || row.busy || row.paneId)) fail('unsafe resume')
+    const p = addPane(kind,row?.title||'新会话',{
+      managed:kind, requestId, launchState:'ready', can_close:true, sessionId:sessionId||uuid(200+panes.length),
+    })
+    const target = {paneId:p.pane_id,terminalId:p.terminal_id}
+    if (row) Object.assign(row,target)
+    return {...target,requestId,state:'ready',pending:false}
+  }
+  const callbacks = new Map(), listeners = new Map()
+  let seq = 0
+  function emit(topic,payload) {
+    const event = 'herdr://'+topic
+    for (const [id,l] of listeners) if (l.event===event) callbacks.get(l.handler)?.({id,event,payload})
+  }
+  window.loseLink = () => {
+    state.connected = false
+    emit('closed',{gen:state.gen,error:'模拟断开'})
+  }
+  window.removeFirstPane = () => {
+    panes.shift()
+    panes[0].focused=true
+  }
+  window.changeFocus = () => {
+    panes.forEach((p,i)=>{p.focused=i===1})
+  }
+  window.codexPane=panes[0]
+  window.codexTurns=turns.get(panes[0].pane_id)
+  window.terminalData = text => emit('data',{gen:state.gen,data:Array.from(new TextEncoder().encode(text))})
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{state.copied=text}}})
+  let uploadCount = 0
+  function handle(cmd,a) {
+    const {gen,paneId,terminalId,binding,source,kind} = a
+    if (cmd==='desktop_keys') return {system:[...state.system],public:state.pub}
+    if (cmd==='desktop_generate') {
+      if (state.pub) fail('existing key overwritten')
+      return state.pub='ssh-ed25519 '+'MOCKONLY'.repeat(9)+' herdr-desktop-test'
+    }
+    if(cmd==='herdr_probe') return 'SHA256:'+(state.hostKey||'A').repeat(43)
+    if(cmd==='herdr_test'||cmd==='herdr_open'){
+      const available=source==='system'?state.system.includes('id_ed25519'):
+        source==='rsa'?state.system.includes('id_rsa'):source==='device'&&state.pub
+      if(!available)fail('unexpected credential source')
+      if(state.rejectKey===source)throw new Error('请选择未加密的密钥')
+    }
+    if(cmd==='herdr_test') return '就绪'
+    if (cmd==='herdr_open') {
+      if (Object.keys(a).sort().join(',')!=='cols,gen,profile,rows,source' || !Number.isSafeInteger(gen) ||
+          gen<=state.gen || !(a.cols>0&&a.rows>0))
+        fail('unexpected credential or invalid open')
+      state.gen=gen
+      state.connected=true
+      return
+    }
+    if (cmd==='herdr_diagnose') {
+      if (!state.connected || gen!==state.gen) fail('stale self-test')
+      if (state.diagnosticError) throw 'PRIVATE_SERVER_TEXT [herdr_unavailable]'
+      return {version:1,checks:[
+        {id:'herdr',state:'ok',code:'known_version',message:'Herdr 0.9.5',detail:'适配基准一致',remedy:'核对面板接口'},
+        {id:'codex',state:'warn',code:'schema_changed',message:'缺少会话表',detail:'会话索引缺少必要字段',remedy:'核对 Codex 版本'},
+        {id:'shell',state:'unknown',code:'no_shell',message:'尚无空闲面板',detail:'未找到普通终端',remedy:'在 Bash 空闲后重试'},
+      ]}
+    }
+    if (cmd==='herdr_close') {
+      if (state.gen===gen) state.connected=false
+      return
+    }
+    if (!state.connected || gen!==state.gen) fail(cmd+' used an inactive connection')
+    const p = panes.find(x=>x.pane_id===paneId)
+    if (!p && (cmd==='herdr_read' || cmd==='herdr_history')) throw new Error('面板已经关闭')
+    if (['herdr_read','herdr_history','herdr_check','herdr_key','herdr_send','herdr_focus','herdr_finish'].includes(cmd) &&
+        (!p || p.terminal_id!==terminalId || (p.binding!==binding && !(cmd==='herdr_read'&&binding===null))))
+      fail(cmd+' used the wrong target')
+    switch (cmd) {
+      case 'herdr_resize': case 'herdr_ping': case 'herdr_write': case 'herdr_key': return
+      case 'herdr_panes': return state.listMode==='malformed'?'{' : JSON.stringify({result:{panes:state.listMode==='empty'?[]:panes}})
+      case 'herdr_models': return JSON.stringify({models:[{id:kind+'-test',name:'Test',efforts:['low','high']}]})
+      case 'herdr_catalog': return JSON.stringify(state.catalogOverride || {sessions:saved[kind]})
+      case 'herdr_launch': return JSON.stringify(launch(a))
+      case 'herdr_history': return JSON.stringify(state.historyOverride || history(a))
+      case 'herdr_read': return '终端记录 '+paneId+'\n'+(state.liveText||'已完成示例导入。')
+      case 'herdr_check':
+        if (typeof a.focused!=='boolean') fail('missing focus requirement')
+        if (a.focused && !p.focused) throw new Error('服务器已切换焦点')
+        return
+      case 'herdr_focus':
+        for (const x of panes) x.focused=x===p
+        return
+      case 'herdr_finish':
+        if (!p.can_close || p.agent_status!=='idle') fail('unsafe terminal close')
+        panes.splice(panes.indexOf(p),1)
+        return
+      case 'herdr_send':
+        if (!p.agent || p.agent_status==='blocked' || typeof a.text!=='string' || !a.text.trim()) fail('invalid message')
+        return
+      case 'herdr_upload_file': {
+        if (!a.name || !a.data || btoa(atob(a.data))!==a.data) fail('expected a name and raw base64')
+        return '/srv/demo/.herdr-uploads/ABC123DEF'+(456+uploadCount++)+'-'+a.name
+      }
+      case 'herdr_preview_image':
+        if (a.path!=='/srv/demo/Codex/plot.png') fail('unexpected image preview path')
+        const canvas=document.createElement('canvas')
+        const ctx=canvas.getContext('2d')
+        ctx.fillStyle='white';ctx.fillRect(0,0,300,150)
+        ctx.fillStyle='#a4b0bd';ctx.fillRect(35,30,225,30)
+        ctx.fillStyle='#008060';ctx.fillRect(35,82,162,30)
+        return canvas.toDataURL()
+      default: fail('unexpected IPC: '+cmd)
+    }
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:(_,id)=>listeners.delete(id)}
+  window.__TAURI_INTERNALS__={
+    metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
+    transformCallback(cb,once=false) {
+      const id=++seq
+      callbacks.set(id,e=>{if (once) callbacks.delete(id); cb(e)})
+      return id
+    },
+    unregisterCallback:id=>callbacks.delete(id),
+    async invoke(cmd,args={}) {
+      if (cmd==='plugin:event|listen') { const id=++seq; listeners.set(id,args); return id }
+      if (cmd==='plugin:event|unlisten') { listeners.delete(args.eventId); return }
+      state.calls.push({cmd,...args})
+      if (cmd==='herdr_upload_file' && state.failUpload===args.name) {
+        state.failUpload=''
+        throw new Error('模拟上传失败')
+      }
+      const result=handle(cmd,args)
+      // Hold the acknowledgement, not the effect. A later disconnect must not cause a replay.
+      if (state.hold===cmd) {
+        state.hold=''
+        await new Promise(resolve=>window.releaseReply=()=>{delete window.releaseReply; resolve()})
+      }
+      state.completed.push(cmd)
+      return result
+    },
+  }
+}
