@@ -1465,6 +1465,30 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     assert.equal(await feed.locator('.katex-error').count(),0)
     assert((await feed.locator('.katex').count())>=2)
     await view('chat-narrow',320,640)
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
+        if (cmd==='speech_audio') return new ArrayBuffer(24000*2*30)
+        if (cmd==='speech_stop') return
+        return invoke(cmd,args)
+      }
+    })
+    await role('朗读回复').last().tap()
+    await tap('同意并朗读')
+    await page.waitForFunction(()=>document.querySelector('.hd-play-info')?.innerText.includes('段'))
+    await tap('暂停朗读')
+    const transport=page.locator('.hd-transport')
+    await transport.scrollIntoViewIfNeeded()
+    assert(await transport.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'player cannot overflow at 320px')
+    const slider=page.getByRole('slider',{name:'朗读进度'})
+    const track=await slider.boundingBox()
+    await page.touchscreen.tap(track.x+track.width*0.2,track.y+track.height/2)
+    await show('继续朗读')
+    assert(Number(await slider.inputValue())>0,'touch seeking in a paused segment')
+    await tap('后退 15 秒')
+    await shot('speech-narrow')
+    await tap('停止朗读')
+    ok('narrow speech player supports paused touch seek without horizontal overflow')
     await view('chat')
     await awaitBottom()
     ok('separate user and assistant bubbles, formulae, Markdown and terminal tables')

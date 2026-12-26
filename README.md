@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.6.1 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.6.1 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.6.1 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.6.2 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.6.2 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.6.2 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -60,6 +60,10 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 可选功能。在「设置 → 语音朗读」填入自己的 DeepSeek API Key 并保存，选择音色后试听，或点助手回复下方的「朗读回复」。确认后应用把该条已显示的正文分段发送给 [DeepSeek 语音合成服务](https://api-docs.deepseek.com/zh-cn/guides/tts/)，跳过代码块和公式。试听、朗读均可能计费。请勿朗读不应发给第三方的内容。可暂停、继续、停止或在设置中清除本机 API Key。
 
+播放时可以选 0.75×、1×、1.25×、1.5×、1.75× 和 2×，本机会记住倍速。时间按原音频计算，尚未合成完的总时长会标「约」。点进度条或拖动后松手即可跳转，也可以用方向键调整，或跨段前进、后退 15 秒。暂停时跳转仍保持暂停。
+
+一次最多预取下一段。只在内存里保留当前回复的音频，最多 8 段、16 MiB。回听已移出缓存的段落前会再次询问。切换回复、退出会话或停止时清空缓存，应用进入后台会暂停播放。
+
 ### 排查助手兼容性
 
 连上服务器后打开「设置 → 服务器自检 → 开始自检」。自检读取 Herdr 和三种助手的 11 项兼容性信号。点每项的「详情与建议」查看原因和操作步骤。历史读取失败时会标明受影响的来源，已显示的对话仍可阅读。无法核实运行状态时先暂停恢复，避免重复启动。没有运行中的样本时会明确说明，不能据此判断助手损坏。反馈时提供异常项和错误码即可，无需附上对话、密钥或服务器地址。自检不会启动助手，也不会切换终端。
@@ -104,6 +108,7 @@ npm ci
 npm run lint
 npm run format:check
 npm run test:history
+node --test ui/tests/speechPlayer.test.mjs
 npx playwright install --with-deps --only-shell chromium
 npm run build -w desktop
 npm run test:ui -w desktop
