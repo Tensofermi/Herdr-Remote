@@ -1,15 +1,19 @@
 version: 2
+# Keep routine upgrades manual. Security fixes have a separate PR limit.
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   # The root lockfile covers the Android and desktop npm workspaces.
   - package-ecosystem: npm
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   - package-ecosystem: cargo
+    open-pull-requests-limit: 0
     directories:
       - /core
       - /android/src-tauri
