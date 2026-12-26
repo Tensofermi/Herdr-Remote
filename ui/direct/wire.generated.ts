@@ -15,6 +15,7 @@ export type Pane = {
   focused?: boolean | null;
   agent?: string | null;
   agent_status?: string | null;
+  just_finished?: boolean | null;
   terminal_title_stripped?: string | null;
   cwd?: string | null;
   revision?: number | null;
@@ -33,6 +34,7 @@ export type Pane = {
 
 export type PaneResult = {
   panes: Array<Pane>;
+  watching?: boolean | null;
 };
 
 export type PaneList = {

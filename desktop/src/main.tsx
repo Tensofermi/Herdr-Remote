@@ -6,7 +6,7 @@ import { ArrowLeft, Asterisk, Check, CircleHelp, CodeXml, Command, ListOrdered, 
   RefreshCw, Settings2, Sparkles, SquareTerminal, UploadCloud, X } from 'lucide-react';
 import { Connection, idle, size } from '../../ui/direct/connection';
 import { serverLabel } from '../../ui/direct/profiles';
-import { Sidebar, Timeline, identity, label, name, status, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
+import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
 import { useLaunchRecovery } from '../../ui/direct/SessionManager';
 import { ReadSize, useReadSize } from '../../ui/direct/Outline';
 import { SpeechSettings } from '../../ui/direct/Speech';
@@ -257,7 +257,7 @@ function App(){
       {online&&<header className="topbar">
         <div className="subject"><h2>{direct?'Herdr 终端':pane?label(pane):'默认会话'}</h2>
           {direct?<span>共享焦点 · {serverLabel()}</span>:
-            pane&&<span>{name(pane)}　{pane.pane_id} · {isRaw?'共享焦点':status(pane)}</span>}</div>
+            pane&&<span><StatusDot pane={pane}/>{name(pane)}　{pane.pane_id} · {isRaw?'共享焦点':status(pane)}</span>}</div>
         {!direct&&<button title="刷新当前会话" aria-label="刷新" onClick={()=>{void agents.refresh();bump(n=>n+1)}}><RefreshCw size={16} className={agents.loading?'spin':''}/></button>}
         <button className="mode" aria-label={isRaw||agents.previewing?'返回对话':'切换到终端'} title={isRaw||agents.previewing?'返回对话':agents.waiting?'查看只读终端':pane?'打开原始终端，焦点将同步至服务器':'打开 Herdr 共享终端'} disabled={blocked} onClick={terminal}>
           {isRaw||agents.previewing?<ArrowLeft size={17}/>:<SquareTerminal size={17}/>}{isRaw||agents.previewing?'对话':agents.waiting?'只读终端':'终端'}

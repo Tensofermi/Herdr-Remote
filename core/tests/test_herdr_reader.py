@@ -3,10 +3,13 @@ import io
 import json
 from pathlib import Path
 from runpy import run_path
+import socket
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-serve = run_path(str(Path(__file__).parents[1] / "remote/herdr_reader.py"))["serve"]
+reader = run_path(str(Path(__file__).parents[1] / "remote/herdr_reader.py"))
+serve = reader["serve"]
 device = "SHA256:" + "A" * 43
 sources = {
     "identity": "bindings = []",
@@ -64,3 +67,69 @@ class ReaderTests(unittest.TestCase):
             output = io.BytesIO()
             serve(sources, io.BytesIO(line), output)
             self.assertEqual(output.getvalue(), b"")
+
+
+class StatusTests(unittest.TestCase):
+    def setUp(self):
+        self.watch = reader["StatusWatch"]()
+        self.watch.sock, self.writer = socket.socketpair()
+        self.watch.sock.setblocking(False)
+        self.watch.peer = (123, 42, 42)
+        self.watch.checked = time.monotonic()
+        self.watch.targets = {"w1:p1": None}
+        self.scope = {"PEER": self.watch.peer, "SOCKET": "/unused"}
+        self.addCleanup(self.writer.close)
+        self.addCleanup(self.watch.close)
+
+    def row(self, **changes):
+        pane = dict(pane_id="w1:p1", agent="codex", agent_status="idle", binding="b",
+                    processBinding="p", terminal_id="term_1")
+        pane.update(changes)
+        self.watch.update(self.scope, {"panes": [pane]}, self.watch.changes())
+        return pane
+
+    def send(self, *states, agent="codex"):
+        for state in states:
+            data = dict(pane_id="w1:p1", agent=agent, agent_status=state)
+            self.writer.sendall((json.dumps(dict(event=self.watch.KIND, data=data)) + "\n").encode())
+
+    def test_quiet_probe_does_not_run_any_adapter(self):
+        self.assertIsNone(reader["dispatch"]({}, {"op": "probe", "args": [device]}, self.watch))
+        self.writer.sendall(b'{"event":')
+        self.assertEqual(self.watch.changes(), {})
+        self.writer.sendall(b'"pane.agent_status_changed","data":'
+                            b'{"pane_id":"w1:p1","agent":"agy","agent_status":"blocked"}}\n')
+        self.assertEqual(self.watch.changes(), {"w1:p1": [("agy", "blocked")]})
+
+    def test_short_turn_is_only_a_cue_for_the_same_verified_idle_process(self):
+        for agent in ("codex", "claude", "agy"):
+            self.row(agent=agent)
+            self.send("working", "blocked", "working", "idle", agent=agent)
+            self.assertTrue(self.row(agent=agent)["just_finished"])
+            self.assertNotIn("just_finished", self.row(agent=agent))
+            self.send("working", "idle", "working", agent=agent)
+            self.assertNotIn("just_finished", self.row(agent=agent))
+        for change in (dict(agent="agy"), dict(terminal_id="term_2"), dict(processBinding="q"),
+                       dict(binding=None), dict(binding="new"), dict(agent_status="blocked")):
+            self.row()
+            self.send("working", "idle")
+            latest = self.row(**change)
+            self.assertNotIn("just_finished", latest)
+            self.assertEqual(latest["agent_status"], change.get("agent_status", "idle"))
+
+    def test_bad_stream_and_reader_pause_discard_events_and_force_a_snapshot(self):
+        self.row()
+        self.send("working", "idle")
+        self.writer.sendall(b'invalid\n')
+        self.assertIsNone(self.watch.changes())
+        self.assertIsNone(self.watch.sock)
+        self.watch.subscribe = Mock(side_effect=OSError())
+        self.assertNotIn("just_finished", self.row(just_finished=True))
+        self.assertIsNone(self.watch.sock)
+
+    def test_long_pause_discards_backlog(self):
+        self.row()
+        self.send("working", "idle")
+        self.watch.checked -= 10
+        self.assertIsNone(self.watch.changes())
+        self.assertIsNone(self.watch.sock)

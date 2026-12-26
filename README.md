@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.5.3 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.5.3 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.5.3 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.6.0 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.6.0 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.6.0 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -37,6 +37,8 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 ## 使用方式
 
 左栏切换会话、新建或恢复 Codex、Claude、AGY 对话。每种助手只展示自身可用的模型和思考强度。对话视图按面板和会话身份发送消息，支持 Markdown、表格、公式、代码块和提问目录。桌面版还支持拖入文件、粘贴截图和按需预览回复中的服务器图片。
+
+侧栏和对话标题同步显示[助手状态](docs/status.md)。其他设备发起任务时也能看到「工作中」「等待回答」「刚完成」和「空闲」。状态未知时可手动刷新。需要回应提问时，点对话下方的提示进入终端，确认目标后再操作。
 
 ### 会话正在核对时
 

@@ -125,8 +125,9 @@ pub(crate) async fn herdr_ping(state: State<'_, Arc<Sessions>>, gen: u64) -> Res
 pub(crate) async fn herdr_panes(
     state: State<'_, Arc<Sessions>>,
     gen: u64,
+    probe: Option<bool>,
 ) -> Result<String, String> {
-    state.inner().panes(gen).await
+    state.inner().pane_updates(gen, probe).await
 }
 
 #[tauri::command]

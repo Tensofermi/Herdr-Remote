@@ -52,6 +52,7 @@ module.exports = function install({system,blocked,blank}) {
   addPane('gm','清理数据集')
   addPane('gm','清理数据集',{agent_status:blocked?'blocked':'idle'})
   const claude=addPane('cc','导入历史记录')
+  state.panes=panes
   // Empty in the fallback scenario. Tests can append records while the same
   // pane is mounted, or split one answer across a deliberately small window.
   const rows=turns.get(claude.pane_id)
@@ -168,7 +169,10 @@ module.exports = function install({system,blocked,blank}) {
       fail(cmd+' used the wrong target')
     switch (cmd) {
       case 'herdr_resize': case 'herdr_ping': case 'herdr_write': case 'herdr_key': return
-      case 'herdr_panes': return state.listMode==='malformed'?'{' : JSON.stringify({result:{panes:state.listMode==='empty'?[]:panes}})
+      case 'herdr_panes':
+        if (a.probe && !state.dirty) return 'null'
+        state.dirty=false
+        return state.listMode==='malformed'?'{' : JSON.stringify({result:{watching:state.watching,panes:state.listMode==='empty'?[]:panes}})
       case 'herdr_models': return JSON.stringify({models:[{id:kind+'-test',name:'Test',efforts:['low','high']}]})
       case 'herdr_catalog': return JSON.stringify(state.catalogOverride || {sessions:saved[kind]})
       case 'herdr_launch': return JSON.stringify(launch(a))

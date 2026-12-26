@@ -106,9 +106,12 @@ html:has(.hd-root) { overscroll-behavior-x:none; }
 .hd-edit button[type=submit] { background:#fff; color:#222; border-radius:24px; padding:0 20px; }
 .hd-name { font-weight:500; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .hd-meta { display:flex; align-items:center; color:#b9b9b9; font-size:12px; font-weight:400; gap:6px; }
-.hd-meta i { width:6px; height:6px; border-radius:50%; background:#969698; }
-.hd-meta i[data-state=working],.hd-meta i[data-state=busy] { background:#66d4b1; }
-.hd-meta i[data-state=blocked] { background:#ffc577; }
+.hd-state { display:inline-block; width:7px; height:7px; border-radius:50%; background:#969698; flex:none; }
+.hd-current .hd-state { margin:0 5px 1px 0; }
+.hd-state[data-state=working] { background:#66d4b1; }
+.hd-state[data-state=blocked] { background:#ffc577; }
+.hd-state[data-state=done] { background:#8cbcff; }
+.hd-state[data-state=unknown] { background:none; border:1px solid currentColor; }
 .hd-drawer .hd-device { min-height:54px; margin:4px 4px 0; border-top:1px solid #363637; border-radius:0; font-size:15px; color:#e1e1e1; gap:10px; }
 @media(max-height:370px) {
   .hd-mobilebar { padding:3px 10px; }

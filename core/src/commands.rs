@@ -230,8 +230,18 @@ fn decode_jpeg(data: &str) -> Result<Vec<u8>, String> {
 
 impl Sessions {
     pub async fn panes(&self, gen: u64) -> Result<String, String> {
+        self.pane_updates(gen, None).await
+    }
+
+    /// An event probe may return JSON null when the list has not changed.
+    pub async fn pane_updates(&self, gen: u64, probe: Option<bool>) -> Result<String, String> {
         let (ssh, device) = self.identity(gen)?;
-        let payload = ssh.reader.query(&ssh, "panes", &[&device]).await?;
+        let op = if probe == Some(true) {
+            "probe"
+        } else {
+            "panes"
+        };
+        let payload = ssh.reader.query(&ssh, op, &[&device]).await?;
         self.session(gen)?;
         Ok(payload)
     }

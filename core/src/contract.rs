@@ -82,6 +82,7 @@ wire! {
         focused: Option<bool>,
         agent: Option<String>,
         agent_status: Option<String>,
+        just_finished: Option<bool>,
         terminal_title_stripped: Option<String>,
         cwd: Option<String>,
         revision: Option<u64>,
@@ -104,6 +105,7 @@ wire! {
     }
     struct PaneResult {
         panes: Vec<Object<Pane>>,
+        watching: Option<bool>,
     }
     struct PaneList {
         result: Object<PaneResult>,
@@ -344,6 +346,12 @@ mod tests {
             "agent":null,"cwd":null,"future":{"new":true}});
         accepted("panes", json!({"result":{"panes":[pane]}}));
         accepted("panes", json!({"result":{"panes":[]}}));
+        rejected("panes", json!({"result":{"panes":[],"watching":"true"}}));
+        rejected(
+            "panes",
+            json!({"result":{"panes":[{"pane_id":"w4:pA","terminal_id":"term_abc",
+                "tab_id":"w4:t7","just_finished":1}]}}),
+        );
         rejected("panes", json!({"result":{"panes":[pane,pane]}}));
         rejected(
             "panes",

@@ -128,6 +128,11 @@ async fn openssh_herdr() {
                 .any(|row| row["id"] == check && row["state"] == "ok"));
         }
         let pane = panel(client, &id).await;
+        let heartbeat = client.pane_updates(1, Some(true)).await.unwrap();
+        assert_eq!(
+            heartbeat, "null",
+            "idle Herdr subscription performed a scan"
+        );
         let terminal = pane["terminal_id"].as_str().unwrap();
         screen(client, &id, terminal, "native-42").await;
         // The side channel can be ready before Herdr has attached the PTY.

@@ -608,6 +608,78 @@ async function directTerminal(page) {
   assert.equal((await calls(page,'herdr_write')).length,count)
 }
 
+async function agentStatus(page) {
+  await page.evaluate(()=>{qa.watching=true})
+  await connect(page)
+  const feed=page.locator('.hd-feed')
+  await draft(page).fill('保留这份草稿')
+  await feed.evaluate(el=>{el.scrollTop-=460})
+  await button(page,'回到最新').waitFor()
+  const top=await feed.evaluate(el=>el.scrollTop)
+  const show=async(n,status,text)=>{
+    await pane(page,n).locator('[data-state='+status+']').waitFor()
+    await pane(page,n).getByText(text,{exact:true}).waitFor()
+    if(n===1)await page.locator('.subject').filter({hasText:text}).locator('[data-state='+status+']').waitFor()
+  }
+  const change=async(n,patch)=>{
+    await page.evaluate(([n,patch])=>{
+      Object.assign(qa.panes[n-1],{just_finished:false},patch);qa.dirty=true
+    },[n,patch])
+    await page.clock.fastForward(1250)
+  }
+  // Native SSH works on the unselected AGY pane, then the focused Codex pane.
+  await change(2,{agent_status:'working'})
+  await show(2,'working','工作中')
+  await change(2,{agent_status:'blocked'})
+  await show(2,'blocked','等待回答')
+  await change(2,{agent_status:'working'})
+  await show(2,'working','工作中')
+  await change(2,{agent_status:'done'})
+  await show(2,'done','刚完成')
+  await change(1,{agent_status:'working'})
+  await show(1,'working','工作中')
+  await change(1,{agent_status:'idle'})
+  await show(1,'done','刚完成')
+  await change(1,{agent_status:'blocked'})
+  await show(1,'blocked','等待回答')
+  await change(1,{agent_status:'idle',just_finished:true})
+  await show(1,'done','刚完成')
+  await page.evaluate(()=>{codexPane.just_finished=false})
+  await page.clock.fastForward(5200)
+  await show(1,'idle','空闲')
+  await show(2,'done','刚完成')
+  // Reused pane, new process. A completion from its predecessor is stale.
+  await change(4,{just_finished:true,processBinding:'e'.repeat(64)})
+  await show(4,'idle','空闲')
+  await change(2,{agent_status:'idle'})
+  await show(2,'idle','空闲')
+  assert((await calls(page,'herdr_panes')).some(c=>c.probe))
+  await hold(page,'herdr_panes')
+  await change(1,{agent_status:'working'})
+  await held(page)
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true})
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const count=(await calls(page,'herdr_panes')).length
+  await page.clock.fastForward(15000)
+  assert.equal((await calls(page,'herdr_panes')).length,count)
+  await page.evaluate(()=>{
+    delete document.hidden;codexPane.agent_status='idle'
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await show(1,'idle','空闲')
+  await release(page)
+  await show(1,'idle','空闲')
+  await page.evaluate(()=>{qa.listMode='malformed'})
+  await button(page,'刷新列表').click()
+  await show(1,'unknown','未知')
+  assert.equal(await draft(page).inputValue(),'保留这份草稿')
+  assert.equal(await feed.evaluate(el=>el.scrollTop),top)
+  for(const cmd of ['herdr_focus','herdr_key','herdr_write','herdr_send','herdr_finish'])
+    assert.equal((await calls(page,cmd)).length,0,cmd)
+}
+
 async function identityRecovery(page) {
   await connect(page)
   const feed=page.locator('.hd-feed')
@@ -870,7 +942,7 @@ async function main() {
       ['servers',servers],['diagnostics',diagnostics],['reading',reading],['device',device],['routing',routing],['sessions',sessions],
       ['attachments',attachments],['switch',p=>interrupted(p,false)],['disconnect',p=>interrupted(p,true)],
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
-      ['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
+      ['agent-status',agentStatus],['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
     ]
     const failed=[]
@@ -891,7 +963,7 @@ async function main() {
       })
       const system=name==='device'?null:name==='system-keys'?['id_ed25519','id_rsa']:'id_ed25519'
       await page.addInitScript(fixture,{blank:name==='servers',system,blocked:name==='invalid'})
-      if (test===timeline||test===parts||test===identityRecovery) await page.clock.install()
+      if (test===timeline||test===parts||test===identityRecovery||test===agentStatus) await page.clock.install()
       try {
         await page.goto(origin)
         await test(page)

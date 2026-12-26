@@ -70,7 +70,7 @@ impl Stream {
         let channel = self.channel.as_mut().ok_or(BROKEN)?;
         self.sequence += 1;
         let mut request = serde_json::json!({"id":self.sequence, "op":op, "args":args});
-        if op == "panes" {
+        if matches!(op, "panes" | "probe") {
             request["workDirs"] = serde_json::json!(work_dirs);
         }
         channel
@@ -125,7 +125,7 @@ impl Reader {
         args: &[&str],
     ) -> Result<String, String> {
         let op = match operation {
-            "panes" | "read" => operation,
+            "panes" | "probe" | "read" => operation,
             "history" | "outline" => "history",
             _ => return Err(INVALID.into()),
         };
@@ -138,6 +138,14 @@ impl Reader {
             let (ok, payload) = stream.request(op, args, &ssh.work_dirs).await?;
             let result = if ok && op == "read" {
                 Ok(serde_json::from_str::<String>(&payload).map_err(|_| INVALID)?)
+            } else if ok && op == "probe" {
+                // No change is the only shortcut. A changed list must pass
+                // exactly the same validation as an explicit refresh.
+                if payload == "null" {
+                    Ok(payload)
+                } else {
+                    Ok(crate::contract::validate("panes", payload)?)
+                }
             } else if ok {
                 Ok(crate::contract::validate(operation, payload)?)
             } else {

@@ -104,7 +104,7 @@ relay! {
     herdr_write => write(data: String) -> ();
     herdr_ping => ping() -> ();
     herdr_diagnose => diagnose() -> herdr_core::Diagnostics;
-    herdr_panes => panes() -> String;
+    herdr_panes => pane_updates(probe: Option<bool>) -> String;
     herdr_catalog => catalog(kind: String) -> String;
     herdr_models => models(kind: String) -> String;
     herdr_finish => finish(pane_id: String, terminal_id: String, binding: String) -> ();

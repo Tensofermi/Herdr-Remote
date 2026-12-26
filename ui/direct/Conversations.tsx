@@ -6,7 +6,8 @@ import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
 import { scope, serverLabel } from './profiles';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
-import type { History as Result, Message as Turn, Pane, PaneList } from './wire.generated';
+import type { History as Result, Message as Turn, PaneList } from './wire.generated';
+import { activity, activityText, annotate, invalidate, working as isWorking, type Pane } from './agentStatus';
 import {
   combine, joinParts, mergeLatest, mergePrefetch, missingQuestion, pageCursor, planPrefetch,
   samePage, sameTurn, type Mode,
@@ -17,7 +18,7 @@ import { LiveOutput } from './LiveOutput';
 import { SpeechButton } from './Speech';
 import { stopSpeech } from './speechPlayer';
 
-export type { Pane } from './wire.generated';
+export type { Pane } from './agentStatus';
 const panelKey = (p: Pane) => scope() + '/' + p.pane_id + '/' + p.terminal_id;
 export const identity = (p: Pane) => [panelKey(p),p.agent||'-',p.binding||'-'].join('/');
 // If the selected terminal briefly loses its binding, keep its reader and
@@ -29,8 +30,9 @@ const awaitingIdentity=(p:Pane)=>!p.binding||!!p.agent&&!usable(p);
 export const shellReady = (p?:Pane) => !!p?.binding && !p.agent && !!p.shell && !!p.shell_ready;
 export const target = (gen: number, p: Pane) => ({gen, paneId:p.pane_id, terminalId:p.terminal_id,binding:p.binding||null});
 export const name = (p: Pane) => ({codex:'Codex', agy:'AGY', claude:'Claude'}[p.agent || ''] || p.agent || '终端');
-export const status = (p: Pane) => awaitingIdentity(p) ? '正在核对会话' : shellReady(p) ? '等待命令' :
-  ({working:'正在处理', busy:'正在处理', idle:'空闲', blocked:'等待确认', done:'已完成'}[p.agent_status || ''] || '在线');
+export const status = (p: Pane) => p.stale ? '未知' : p.agent ? activityText[activity(p)] :
+  awaitingIdentity(p) ? '正在核对会话' : shellReady(p) ? '等待命令' : '在线';
+export const StatusDot = ({pane}:{pane:Pane}) => <i aria-hidden="true" className="hd-state" data-state={activity(pane)}/>;
 const original = (p: Pane) => p.terminal_title_stripped?.trim() || p.cwd?.split('/').pop() || name(p);
 const alias = (p:Pane) => localStorage.getItem('herdr.alias.'+panelKey(p)) || '';
 const pinned = (p:Pane) => localStorage.getItem('herdr.pin.'+panelKey(p))==='1';
@@ -41,7 +43,10 @@ export function useAgents(gen: number) {
   // reconnect must require another explicit choice to enable PTY input.
   const [directGen, setDirectGen] = useState(0);
   const direct = !!gen && gen===directGen;
-  const [list, setList] = useState<Pane[]>([]);
+  const [rows, setList] = useState<Pane[]>([]);
+  const owner = useRef(gen);
+  const list = owner.current===gen ? rows : [];
+  const sync = useRef({at:0, watching:false});
   const [selected, selectId] = useState('');
   const [error, setError] = useState('');
   const [drawer, setDrawer] = useState(true);
@@ -68,15 +73,18 @@ export function useAgents(gen: number) {
     setDrawer(false);
     return true;
   }
-  async function refresh(silent = false) {
+  async function refresh(silent = false, probe = false) {
     if (!isCurrent() || (silent && refreshing.current)) return;
     refreshing.current=true;
     const n = ++request.current;
+    const started=Date.now();
     if (!silent) setLoading(true);
     try {
-      const data:PaneList = JSON.parse(await invoke<string>('herdr_panes', {gen}));
+      const data:PaneList|null = JSON.parse(await invoke<string>('herdr_panes', {gen,probe}));
       if (!isCurrent() || n !== request.current) return;
-      const all: Pane[] = data?.result?.panes;
+      if(Date.now()-started>12000)throw new Error('会话状态已过期，请刷新列表');
+      if(probe && data===null)return;
+      const all = data?.result?.panes;
       if(!Array.isArray(all))throw new SyntaxError();
       // A new process may accept its first prompt without a thread ID. Once
       // identified, that same process must never fall back to process-only
@@ -95,7 +103,9 @@ export function useAgents(gen: number) {
         return p;
       });
       identified.current=tracked;
-      setList(panes);
+      const at=Date.now();
+      sync.current={at,watching:!!data?.result?.watching};
+      setList(old=>annotate(panes,old,at));
       const old = panes.find(p => selectedPane(p,last.current));
       // Follow an initially unbound pane or a verified process gaining its
       // first thread. A new binding always gets its own reader and draft.
@@ -119,27 +129,73 @@ export function useAgents(gen: number) {
       setError(!panes.length ? '没有运行中的面板，稍后可刷新列表' : '');
       return panes;
     } catch (e) {
-      if (isCurrent() && n === request.current) setError(e instanceof SyntaxError
-        ? '无法解析会话列表，可从下方打开 Herdr 终端' : String(e));
+      if (isCurrent() && n === request.current) {
+        sync.current={at:Date.now(),watching:false};
+        setList(invalidate);
+        setError(e instanceof SyntaxError ? '无法解析会话列表，可从下方打开 Herdr 终端' : String(e));
+      }
     } finally {
       if (isCurrent() && n === request.current) {refreshing.current=false;setLoading(false);}
     }
   }
   useEffect(() => {
+    if(owner.current!==gen){
+      owner.current=gen;setList([]);
+      last.current='';selectId('');preview('');
+    }
+    sync.current={at:0,watching:false};
     if (!gen) { refreshing.current=false;setList([]); setError(''); setLoading(false); return; }
     // Keep the original reading position while operating Herdr. The PTY
     // remains usable even if no list RPC can complete.
-    if (direct) { refreshing.current=false;setLoading(false);return; }
-    void refresh();
-    const check = () => { if (!document.hidden) void refresh(true); };
-    const timer = window.setInterval(check, 8000);
-    document.addEventListener('visibilitychange', check);
+    if (direct) { refreshing.current=false;setLoading(false);setList(invalidate);return; }
+    if(!document.hidden)void refresh();
+    const check = () => {
+      if(document.hidden)return;
+      const {at,watching}=sync.current;
+      const age=Date.now()-at;
+      if(at && (age<0 || age>12000)){
+        sync.current={at:0,watching:false};setList(invalidate);
+      }
+      // Cheap nonblocking pulse. Periodic full reconciliation also discovers
+      // newly opened panes and repairs missing or unsupported subscriptions.
+      if(!at || age<0 || age>=7500)void refresh(true);
+      else if(watching)void refresh(true,true);
+    };
+    let timer:number;
+    const schedule = () => {
+      clearInterval(timer);
+      if(!document.hidden)timer=window.setInterval(check,document.hasFocus()?1000:3000);
+    };
+    const focus = () => {
+      schedule();
+      if(!document.hidden)void refresh(true);
+    };
+    const visibility = () => {
+      ++request.current;refreshing.current=false;setLoading(false);
+      sync.current={at:0,watching:false};setList(invalidate);
+      focus();
+    };
+    schedule();
+    window.addEventListener('blur',schedule);
+    window.addEventListener('focus',focus);
+    document.addEventListener('visibilitychange', visibility);
     return () => {
       ++request.current;
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('blur',schedule);
+      window.removeEventListener('focus',focus);
+      document.removeEventListener('visibilitychange', visibility);
     };
   }, [gen,direct]);
+  useEffect(()=>{
+    const next=Math.min(...list.map(p=>p.finishedUntil||Infinity));
+    if(!Number.isFinite(next))return;
+    const timer=window.setTimeout(()=>{
+      const now=Date.now();
+      setList(old=>old.map(p=>p.finishedUntil&&p.finishedUntil<=now?{...p,finishedUntil:undefined}:p));
+    },Math.max(0,next-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[list]);
   const current=list.find(p=>selectedPane(p,selected));
   const waiting=!!current&&awaitingIdentity(current);
   const previewing=waiting&&previewFor===identity(current);
@@ -235,7 +291,7 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
           <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
             {rail?.icon(p)}
           <span className="hd-name">{pinned(p)&&<Pin size={14}/>}{label(p)}</span>
-          <span className="hd-meta"><i data-state={p.agent_status}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
+          <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
           </button>
           <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>{edit(p);rename(alias(p));setPin(pinned(p));}}><MoreHorizontal size={20}/></button>
         </div>)}
@@ -353,7 +409,7 @@ export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,cl
   useEffect(()=>{ if(paused||frozen) stopSpeech(); },[paused,frozen]);
   useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
   const source=pane.agent&&pane.binding?target(gen,pane):null;
-  const working=['working','busy','running'].includes(pane.agent_status||'');
+  const working=isWorking(pane);
 
   function follow(on:boolean){
     sticky.current=on;
@@ -641,7 +697,7 @@ export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,cl
         </Fragment>)}
         {result?.newer&&<button className="hd-older" disabled={locked} onClick={()=>void request('after')}>加载后续</button>}
         {!result?.newer&&working&&<div className="hd-working">正在处理…</div>}
-        {usable(pane)&&pane.agent_status==='blocked'&&<button className="hd-blocked" onClick={openTerminal}>等待确认，打开终端查看</button>}
+        {usable(pane)&&activity(pane)==='blocked'&&<button className="hd-blocked" onClick={openTerminal}>等待确认，打开终端查看</button>}
         {usable(pane)&&!!turns.length&&!result?.newer&&<LiveOutput gen={gen} pane={pane} paused={paused}/>}
       </div>
     </div>
