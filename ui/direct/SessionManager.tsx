@@ -41,7 +41,7 @@ function verified(p:Pane,request:Launch) {
 
 // This hook outlives both the drawer and each SSH connection. Persist just
 // enough to reconcile a lost response. Recovery can only read the pane list.
-export function useLaunchRecovery(gen:number,refresh:Props['refresh'],showList:()=>void) {
+export function useLaunchRecovery(gen:number,refresh:Props['refresh'],showList:()=>void,isCurrent:()=>boolean) {
   const [pending,setPending]=useState(restoreLaunch);
   const current=useRef(pending);
   const server=useRef(scope());
@@ -52,14 +52,14 @@ export function useLaunchRecovery(gen:number,refresh:Props['refresh'],showList:(
     setPending(next);
   }
   function begin(request:Launch) {
-    if(!gen||current.current||latest.current.gen!==gen)return false;
+    if(!isCurrent()||current.current||latest.current.gen!==gen)return false;
     try { localStorage.setItem(storageKey(),JSON.stringify(request)); }
     catch { throw new Error('无法保存启动凭据，请检查设备存储空间后重试。'); }
     update({...request,phase:'sending'});
     return true;
   }
   function owns(requestId:string) {
-    return !!gen && latest.current.gen===gen && current.current?.requestId===requestId &&
+    return isCurrent() && latest.current.gen===gen && current.current?.requestId===requestId &&
       current.current.phase==='sending';
   }
   function clear(requestId:string) {
@@ -87,7 +87,7 @@ export function useLaunchRecovery(gen:number,refresh:Props['refresh'],showList:(
     let firstUnsent=0;
     let cancelled=false;
     function valid(){
-      return !cancelled && current.current===ticket && gen===latest.current.gen;
+      return !cancelled && isCurrent() && current.current===ticket && gen===latest.current.gen;
     }
     async function lookup(){
       if(!valid())return;

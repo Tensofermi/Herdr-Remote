@@ -38,7 +38,9 @@ const alias = (p:Pane) => localStorage.getItem('herdr.alias.'+panelKey(p)) || ''
 const pinned = (p:Pane) => localStorage.getItem('herdr.pin.'+panelKey(p))==='1';
 export const label = (p:Pane) => alias(p) || original(p);
 
-export function useAgents(gen: number) {
+// A closed SSH channel can deliver a late reply before React commits the
+// reconnect render. Check the live transport even in that same event loop turn.
+export function useAgents(gen: number, isCurrent: () => boolean) {
   // Direct mode belongs to one SSH connection only, never to a pane. A
   // reconnect must require another explicit choice to enable PTY input.
   const [directGen, setDirectGen] = useState(0);
@@ -56,9 +58,6 @@ export function useAgents(gen: number) {
   const refreshing = useRef(false);
   const last = useRef('');
   const identified=useRef(new Map<string,string>());
-  const liveGen=useRef(gen);
-  liveGen.current=gen;
-  const isCurrent=()=>!!gen&&gen===liveGen.current;
   function enterDirect(){
     if(!isCurrent())return;
     preview('');setDrawer(false);setDirectGen(gen);

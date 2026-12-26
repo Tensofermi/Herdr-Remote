@@ -48,8 +48,8 @@ function App(){
   const reading=useReadSize();
   const online=link.state==='online';
   const gen=online?link.gen:0;
-  const agents=useAgents(gen);
-  const recovery=useLaunchRecovery(gen,agents.refresh,()=>agents.setDrawer(true));
+  const agents=useAgents(gen,()=>!!ssh.current?.isCurrent(gen));
+  const recovery=useLaunchRecovery(gen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane=agents.current;
   const id=pane&&!agents.waiting?identity(pane):'';
   const direct=agents.direct;

@@ -909,10 +909,14 @@ async function races({page,drawer,feed,role,tap,show,read,ok,select,input}) {
   await tap('确认关闭')
   await page.waitForFunction(()=>!!window.releaseReply)
   const old=(await read()).gen
-  await page.evaluate(()=>window.testEvent('closed',{gen:window.testState.gen,error:'关闭时掉线'}))
+  // No render in between. The old callback must already be invalid, even
+  // though React may still display the old drawer when the reply arrives.
+  await page.evaluate(()=>{
+    window.testEvent('closed',{gen:window.testState.gen,error:'关闭时掉线'})
+    window.releaseReply()
+  })
   await page.waitForFunction(g=>window.testState.gen>g,old)
   await drawer.waitFor()
-  await page.evaluate(()=>window.releaseReply())
   await page.waitForTimeout(180)
   assert.equal(await page.getByText(/已关闭终端/).count(),0)
   assert.equal((await read()).finishes.length,1)

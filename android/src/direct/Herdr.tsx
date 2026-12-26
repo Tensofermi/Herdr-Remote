@@ -67,8 +67,8 @@ export default function Herdr() {
   },[online, settings, reader]);
   const connecting = link.state === 'opening' || link.state === 'retry';
   const liveGen=online ? link.gen : 0;
-  const agents = useAgents(liveGen);
-  const recovery=useLaunchRecovery(liveGen,agents.refresh,()=>agents.setDrawer(true));
+  const agents = useAgents(liveGen,()=>!!ssh.current?.isCurrent(liveGen));
+  const recovery=useLaunchRecovery(liveGen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane = agents.current;
   const [bound, setTerminal] = useState(false);
   const direct=agents.direct;
