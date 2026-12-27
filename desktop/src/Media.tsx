@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { FileText, Image as Picture, X } from 'lucide-react';
 import { showNotice } from '../../ui/lib/clipboard';
@@ -92,9 +93,9 @@ function Preview({gen,path}:{gen:number;path:string}){
   }
   return <>
     <button title={path} aria-label={'预览图片 '+name} disabled={busy} onClick={read}><Picture size={16}/>{busy?'正在读取…':'预览 '+name}</button>
-    {src&&<div className="lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={()=>set('')}>
+    {src&&createPortal(<div className="lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={()=>set('')}>
       <button onClick={()=>set('')} aria-label="关闭预览"><X/></button>
       <img src={src} alt={name} onClick={e=>e.stopPropagation()} onError={()=>{set('');showNotice('图片无法解码')}}/>
-    </div>}
+    </div>,document.body)}
   </>;
 }

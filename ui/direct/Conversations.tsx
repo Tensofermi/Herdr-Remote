@@ -369,10 +369,10 @@ const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:
   </article>;
 });
 
-export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,closeOutline,font,media,previewing}:{
+export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
   gen:number;pane:Pane;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
-  media?:Media;
+  media?:Media;readingWidth?:string;
 }) {
   const el=useRef<HTMLDivElement>(null);
   const [result,setResult]=useState<Result>();
@@ -617,8 +617,10 @@ export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,cl
     if(!node)return;
     const last=sticky.current?null:anchor(node);
     node.style.fontSize=font.value+'px';
+    // Apply a width change only after capturing the turn the reader is on.
+    if(readingWidth)node.style.setProperty('--reader-width',readingWidth);
     if(last){restore(node,last,true);position.current=node.scrollTop;}else bottom();
-  },[font.value]);
+  },[font.value,readingWidth]);
   useLayoutEffect(()=>{
     const node=el.current;
     if(!node||!result)return;

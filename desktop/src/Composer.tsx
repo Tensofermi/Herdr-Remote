@@ -4,16 +4,28 @@ import { shellReady, usable, name, type Pane } from '../../ui/direct/Conversatio
 import { AttachmentView, type Draft } from './Media';
 
 type Props={pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
+function fitDraft(el:HTMLTextAreaElement){
+  el.style.height='0px';
+  el.style.height=Math.min(160,Math.max(40,el.scrollHeight))+'px';
+}
 export function Composer({pane,draft,busy,update,attach,send}:Props){
   const field=useRef<HTMLTextAreaElement>(null);
   const picker=useRef<HTMLInputElement>(null);
   const shell=shellReady(pane);
   const enabled=usable(pane)||shell;
   const ready=enabled&&!busy&&(!!draft.text.trim()||!!draft.files.length);
+  useLayoutEffect(()=>fitDraft(field.current!),[draft.text]);
   useLayoutEffect(()=>{
     const el=field.current!;
-    el.style.height='0px';el.style.height=Math.min(160,Math.max(40,el.scrollHeight))+'px';
-  },[draft.text]);
+    let width=el.offsetWidth;
+    const observer=new ResizeObserver(()=>{
+      if(el.offsetWidth===width)return;
+      width=el.offsetWidth;
+      fitDraft(el);
+    });
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[]);
   const paste=()=>{
     send(false);
     field.current?.focus();

@@ -1133,6 +1133,85 @@ async function appearance(page) {
   assert.equal(await active(),green)
 }
 
+async function readingWidth(page) {
+  const wide={width:1706,height:996}
+  const click=name=>button(page,name).click()
+  const slider=page.getByRole('slider',{name:'阅读宽度',exact:true})
+  const near=(a,b)=>assert(Math.abs(a-b)<=1,`expected ${a}px to match ${b}px`)
+  async function measure() {
+    const [area,body,box,rail]=await Promise.all(['.hd-reading','.hd-transcript','.composer','.rail']
+      .map(selector=>page.locator(selector).boundingBox()))
+    near(body.x,box.x)
+    near(body.width,box.width)
+    near(body.x-area.x,area.x+area.width-body.x-body.width)
+    assert(body.x>area.x && body.width>0 && area.x>=rail.width-1)
+    assert(await page.locator('.hd-feed,.composer,.center').evaluateAll(els=>
+      els.every(el=>el.scrollWidth<=el.clientWidth+1)),'reading layout overflowed')
+    return {width:body.width,area:area.width,rail:rail.width}
+  }
+
+  await page.setViewportSize(wide)
+  await connect(page)
+  await page.locator('.hd-feed table').first().waitFor()
+  const auto=await measure()
+  await snapshot(page,'reading-width-auto')
+  await click('设置')
+  assert.equal(await slider.getAttribute('aria-valuetext'),'自动')
+  await slider.press('End')
+  assert.equal(await slider.inputValue(),'100')
+  const full=await measure()
+  assert(full.width>auto.width*1.25)
+  near(full.rail,auto.rail)
+  for(let n=0;n<10;n++)await slider.press('ArrowLeft')
+  assert.equal(await slider.inputValue(),'90')
+  const expanded=await measure()
+  near(expanded.width,full.width*.9)
+  await snapshot(page,'reading-width-settings')
+  await click('关闭设置')
+  await snapshot(page,'reading-width-90')
+
+  await page.reload()
+  await connect(page)
+  near((await measure()).width,expanded.width)
+  await click('打开对话目录')
+  const outline=page.locator('.hd-index')
+  await fits(page,outline)
+  const indexed=await measure()
+  near(indexed.rail,auto.rail)
+  near(indexed.area+(await outline.boundingBox()).width,full.area)
+  near(indexed.width,(indexed.area-(full.area-full.width))*.9)
+  await snapshot(page,'reading-width-outline')
+  await page.setViewportSize({width:900,height:610})
+  await fits(page,outline)
+  await measure()
+  await click('关闭对话目录')
+  await click('设置')
+  assert.equal(await slider.inputValue(),'90')
+  await click('恢复自动宽度')
+  assert.equal(await slider.inputValue(),'100')
+  await slider.press('End')
+  assert.equal(await slider.getAttribute('aria-valuetext'),'100%')
+  await slider.press('Home')
+  assert.equal(await slider.inputValue(),'50')
+  await click('关闭设置')
+  await measure()
+  await fits(page,button(page,'发送'))
+  await page.setViewportSize(wide)
+  near((await measure()).width,full.width*.5)
+  const field=page.getByRole('textbox',{name:'输入草稿'})
+  const draft='测试一段跨行的草稿。'.repeat(24)
+  await field.fill(draft)
+  const height=(await field.boundingBox()).height
+  await click('设置')
+  await slider.press('End')
+  await page.waitForFunction(old=>document.querySelector('.composer textarea').offsetHeight<old,height)
+  assert.equal(await field.inputValue(),draft)
+  await click('恢复自动宽度')
+  assert.equal(await slider.getAttribute('aria-valuetext'),'自动')
+  await click('关闭设置')
+  near((await measure()).width,auto.width)
+}
+
 async function sidebarSize(page) {
   await page.setViewportSize({width:900,height:610})
   await page.evaluate(()=>{codexPane.sharedName='项目阶段总结与后续实验的长期跟踪记录'})
@@ -1315,7 +1394,7 @@ async function main() {
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
-      ['appearance',appearance],
+      ['reading-width',readingWidth],['appearance',appearance],
       ['app-updates',appUpdates],
     ]
     const failed=[]

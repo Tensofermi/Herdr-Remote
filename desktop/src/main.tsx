@@ -9,6 +9,7 @@ import { serverLabel } from '../../ui/direct/profiles';
 import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
 import { useLaunchRecovery } from '../../ui/direct/SessionManager';
 import { FontControl, useFontSize } from '../../ui/direct/FontSize';
+import { ReadingWidth, useReadingWidth } from './ReadingWidth';
 import { Appearance, useAppearance } from '../../ui/direct/Appearance';
 import { SpeechSettings } from '../../ui/direct/Speech';
 import { useAppUpdates } from '../../ui/direct/AppUpdates';
@@ -50,6 +51,7 @@ function App(){
   const lock=useRef<Lock>();
   const timer=useRef(0);
   const reading=useFontSize('read',17);
+  const width=useReadingWidth();
   const sidebar=useFontSize('sidebar',14);
   const online=link.state==='online';
   const gen=online?link.gen:0;
@@ -256,7 +258,8 @@ function App(){
     {online&&<Sidebar key={gen} agents={agents} settings={()=>setDialog('settings')} select={choose} terminal={directTerminal}
       blocked={blocked} notice={tell} recovery={recovery} rail={{brand:<Brand/>,footer:toolbar,icon:iconFor}}
       onClosed={prefix=>save(d=>Object.fromEntries(Object.entries(d).filter(([k])=>!k.startsWith(prefix+'/'))))}/>}
-    <main className={'center'+(isRaw?' raw':'')} hidden={!online}>
+    <main className={'center'+(isRaw?' raw':'')} hidden={!online}
+      style={{'--reader-width':width.measure} as CSSProperties}>
       {online&&<header className="topbar">
         <div className="subject"><h2>{direct?'Herdr 终端':pane?label(pane):'默认会话'}</h2>
           {direct?<span>共享焦点 · {serverLabel()}</span>:
@@ -272,7 +275,7 @@ function App(){
       {online&&(!isRaw||direct)&&(pane?<PreviewContext.Provider value={gen}>
         <Timeline key={gen+'/'+agents.viewKey} pane={pane} gen={gen} posted={posted} refresh={refresh}
           paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} previewing={agents.previewing}
-          outline={visible} closeOutline={()=>index('')} font={reading} media={Media}/>
+          outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure} media={Media}/>
         {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}
       </PreviewContext.Provider>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
     </main>
@@ -284,6 +287,7 @@ function App(){
           <div className="actions"><button onClick={()=>setDialog(null)}>取消</button><button className="danger" onClick={stop}>确认断开</button></div>
         </>:<>
           <FontControl {...reading}/>
+          <ReadingWidth {...width}/>
           <FontControl {...sidebar}/>
           <div className="hd-setting">终端字号<div className="hd-row">
             {[-1,0,1].map(i=><button key={i} aria-label={i?i>0?'放大终端':'缩小终端':'恢复终端字号'} disabled={termSize+i<9||termSize+i>22}

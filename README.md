@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.0 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.0 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.0 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.1 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.1 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.1 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -53,6 +53,8 @@ Android 首次可能需要允许此来源安装应用，返回后点「继续安
 置顶会话始终排在前面，置顶和普通会话可以分别调整顺序。要改变置顶状态，请点会话右侧的「…」。顺序按本机的服务器连接保存，重连后仍有效，不改动服务器上的 Herdr 布局。
 
 在「设置 → 侧栏字号」中用 − 和 + 调节会话名称大小（12–22），点数字恢复默认值。辅助文字随名称缩放，阅读和终端字号保持独立。
+
+Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用宽度的 50%–100%。宽屏上可先试 90%，输入框会与正文一起变宽。点「重置」恢复原来的自动布局。
 
 ### 外观与主题色
 
