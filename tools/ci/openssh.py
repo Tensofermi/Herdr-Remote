@@ -57,6 +57,33 @@ def stop(proc):
             proc.wait(timeout=5)
 
 
+def alias_fixture(home, call):
+    """A real foreground process with synthetic Claude registration and history."""
+    cwd = home / "Claude"
+    cwd.mkdir()
+    shutil.copy("/bin/sleep", home / "claude")
+    reply = json.loads(call(f"herdr workspace create --label names --focus --cwd {cwd}"))
+    panel = reply["result"]["root_pane"]["pane_id"]
+    if not re.fullmatch(r"[a-zA-Z0-9:]+", panel):
+        raise RuntimeError("Invalid test panel")
+    call(f"herdr pane run {panel} '{home}/claude 120'")
+    wait_for(lambda: json.loads(call(f"herdr pane get {panel}"))["result"]["pane"].get("agent")
+             == "claude", "synthetic Claude process")
+    info = json.loads(call(f"herdr pane process-info --pane {panel}"))["result"]["process_info"]
+    pid, = (p["pid"] for p in info["foreground_processes"] if p["name"] == "claude")
+    ticks = Path("/proc", str(pid), "stat").read_text().rsplit(")", 1)[1].split()[19]
+    sid = "10000000-1234-4abc-8123-000000000001"
+    sessions = home / ".claude/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / f"{pid}.json").write_text(json.dumps(dict(
+        pid=pid, procStart=ticks, sessionId=sid, cwd=str(cwd))))
+    project = home / ".claude/projects" / str(cwd).replace("/", "-")
+    project.mkdir(parents=True)
+    (project / f"{sid}.jsonl").write_text(json.dumps(dict(
+        sessionId=sid, cwd=str(cwd), type="user", message=dict(role="user", content="Original title"))) + "\n")
+    return panel
+
+
 def run(home, server, test):
     account = pwd.getpwuid(os.getuid()).pw_name
     if not re.fullmatch(r"[a-zA-Z0-9._-]+", account) or not re.fullmatch(r"/[a-zA-Z0-9._/-]+", str(home)):
@@ -128,6 +155,7 @@ ForceCommand {home}/command
         terminal = sp.Popen([*ssh, "-tt", destination, "stty cols 100 rows 36; exec herdr"],
                             cwd=home, env=env, stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         wait_for(lambda: (config / "herdr.sock").is_socket(), "Herdr")
+        background = alias_fixture(home, call)
         call(f"herdr workspace create --label smoke --focus --cwd {home}")
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(4)
@@ -140,7 +168,7 @@ ForceCommand {home}/command
         call(f"herdr pane run {panel} 'echo native-$((21+21))'")
         wait_for(lambda: "native-42" in call(f"herdr pane read {panel}"), "native marker")
         sp.run([test, "--ignored", "--exact", "openssh_herdr", "--nocapture"], cwd=home,
-               env=dict(env, TEST_PORT=str(port), TEST_PIN=pin, TEST_PANEL=panel),
+               env=dict(env, TEST_PORT=str(port), TEST_PIN=pin, TEST_PANEL=panel, TEST_ALIAS_PANE=background),
                timeout=100, check=True)
         if terminal.poll() is not None or "accepted-yes-ci" not in call(f"herdr pane read {panel}"):
             raise RuntimeError("Native SSH lost the shared session")

@@ -27,7 +27,7 @@ mod session;
 mod ssh;
 mod work_dirs;
 
-pub use commands::{HistoryRequest, LaunchRequest};
+pub use commands::{HistoryRequest, LaunchRequest, RenameRequest};
 pub use device::keygen;
 pub use diagnostics::Diagnostics;
 /// Prevent cancelled login tasks from dropping an unprotected private key string.

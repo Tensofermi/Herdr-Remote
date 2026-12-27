@@ -27,6 +27,8 @@ export type Pane = {
   managed?: Kind | null;
   processBinding?: string | null;
   sessionId?: string | null;
+  sharedName?: string | null;
+  nameRevision?: number | null;
   requestId?: string | null;
   launchState?: LaunchState | null;
   identityReason?: string | null;
@@ -48,6 +50,14 @@ export type Session = {
   busy?: boolean | null;
   paneId?: string | null;
   terminalId?: string | null;
+  sharedName?: string | null;
+  nameRevision?: number | null;
+};
+
+export type RenameResult = {
+  sharedName: string;
+  nameRevision: number;
+  conflict: boolean;
 };
 
 export type Catalog = {

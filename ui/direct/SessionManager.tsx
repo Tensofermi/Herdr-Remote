@@ -178,7 +178,14 @@ export function SessionManager({gen,panes,current,history,refresh,select,dismiss
   const pending=useRef(false);
   const mounted=useRef(true);
   const option=launchers[kind];
-  const results=sessions.filter(s=>[s.title,s.id,s.paneId].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
+  // Reuse full pane refreshes while the catalog is open. Never retarget
+  // a selection by name, or let a slower catalog reply undo a rename.
+  const names=new Map(panes.filter(p=>p.agent===option.agent&&p.sessionId&&p.nameRevision!=null)
+    .map(p=>[p.sessionId,p]));
+  const results=sessions.map(s=>{
+    const live=names.get(s.id);
+    return live && (live.nameRevision??-1)>(s.nameRevision??-1) ? {...s,sharedName:live.sharedName} : s;
+  }).filter(s=>[s.sharedName,s.title,s.id,s.paneId].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
   const chosen=results.find(s=>s.id===selected);
   const complete=!model||!!mode&&(effort?mode.efforts.includes(effort):!mode.requiresEffort);
   const allowed=complete&&workspaceIds.includes(workspace)&&!busy&&(!resume || (!loading&&!!chosen&&!chosen.busy&&!chosen.paneId));
@@ -340,7 +347,7 @@ export function SessionManager({gen,panes,current,history,refresh,select,dismiss
           const disabled=!!s.busy||!!s.paneId;
           return <button key={s.id} data-session-id={s.id} className="hs-item" disabled={busy||(!live&&disabled)}
             aria-pressed={selected===s.id} onClick={()=>visit(s)}>
-            <span><b>{s.title||'未命名会话'}</b>
+            <span><b>{s.sharedName||s.title||'未命名会话'}</b>
               <small>{stamp(s.updated)} · {s.id.slice(0,8)}…{s.id.slice(-4)}</small></span>
             {live?<em>已打开<ArrowUpRight size={15}/></em>:disabled?<em>占用中</em>:selected===s.id?<Check size={20}/>:<i/>}
           </button>;
@@ -352,7 +359,7 @@ export function SessionManager({gen,panes,current,history,refresh,select,dismiss
     </div>
     <footer>
       {error&&<p role="alert">{error}</p>}
-      {chosen&&<small>已选择 · {chosen.title||chosen.id}</small>}
+      {chosen&&<small>已选择 · {chosen.sharedName||chosen.title||chosen.id}</small>}
       <button className="hs-primary" onClick={()=>open()} disabled={!allowed}>
         {busy?'正在处理…':resume?'恢复选中会话':'开始新会话'}
       </button>

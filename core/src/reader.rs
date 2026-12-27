@@ -34,7 +34,7 @@ fn bootstrap() -> Vec<u8> {
     let sources = serde_json::json!({
         "identity": crate::commands::IDENTITY,
         "read": include_str!("../remote/herdr_action.py"),
-        "panes": include_str!("../remote/herdr_manage.py"),
+        "panes": crate::commands::MANAGEMENT,
         "history": include_str!("../remote/herdr_history.py"),
     });
     let worker = include_str!("../remote/herdr_reader.py");

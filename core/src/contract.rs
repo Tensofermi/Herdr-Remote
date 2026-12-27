@@ -1,7 +1,8 @@
 //! Validate SSH replies before they reach either WebView. Keep the original
-//! JSON (including new provider fields), never return payloads or serde errors.
+//! JSON (including new provider fields) except for broken optional names.
+//! Never include raw payloads or serde errors in error messages.
 //! These definitions generate ui/direct/wire.generated.ts for all clients.
-use crate::commands::{lower_hex, valid_session_id, validate_target};
+use crate::commands::{lower_hex, valid_name, valid_session_id, validate_target};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::collections::HashSet;
 
@@ -96,6 +97,10 @@ wire! {
         process_binding: Option<String>,
         #[serde(rename = "sessionId")]
         session_id: Option<String>,
+        #[serde(rename = "sharedName")]
+        shared_name: Option<String>,
+        #[serde(rename = "nameRevision")]
+        name_revision: Option<u32>,
         #[serde(rename = "requestId")]
         request_id: Option<String>,
         #[serde(rename = "launchState")]
@@ -119,6 +124,17 @@ wire! {
         pane_id: Option<String>,
         #[serde(rename = "terminalId")]
         terminal_id: Option<String>,
+        #[serde(rename = "sharedName")]
+        shared_name: Option<String>,
+        #[serde(rename = "nameRevision")]
+        name_revision: Option<u32>,
+    }
+    struct RenameResult {
+        #[serde(rename = "sharedName")]
+        shared_name: String,
+        #[serde(rename = "nameRevision")]
+        name_revision: u32,
+        conflict: bool,
     }
     struct Catalog {
         sessions: Vec<Object<Session>>,
@@ -175,6 +191,44 @@ wire! {
     }
 }
 
+fn name_fields(name: Option<&str>, revision: Option<u32>) -> bool {
+    match (name, revision) {
+        (None, None) => true,
+        (Some(s), Some(v)) => valid_name(s) && (v != 0 || s.is_empty()),
+        _ => false,
+    }
+}
+
+// Only on a malformed list, retry validation without damaged display
+// metadata. Never repair identities or turn a bad list into an empty one.
+fn without_bad_names(payload: &str, path: &str) -> Option<String> {
+    let mut data: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let mut changed = false;
+    for row in data.pointer_mut(path)?.as_array_mut()? {
+        let fields = row.as_object_mut()?;
+        if !fields.contains_key("sharedName") && !fields.contains_key("nameRevision") {
+            continue;
+        }
+        let name = fields.get("sharedName").and_then(|v| v.as_str());
+        let revision = fields
+            .get("nameRevision")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| v.try_into().ok());
+        let valid = name.is_some()
+            && name_fields(name, revision)
+            && (path == "/sessions"
+                || ["binding", "sessionId"]
+                    .iter()
+                    .all(|key| fields.get(*key).is_some_and(|v| v.is_string())));
+        if !valid {
+            fields.remove("sharedName");
+            fields.remove("nameRevision");
+            changed = true;
+        }
+    }
+    changed.then(|| data.to_string())
+}
+
 fn panes(list: PaneList) -> bool {
     let mut ids = HashSet::new();
     list.result.fields.panes.iter().all(|row| {
@@ -187,6 +241,8 @@ fn panes(list: PaneList) -> bool {
                 .chain(&p.process_binding)
                 .all(|s| lower_hex(s, 64))
             && p.session_id.as_deref().is_none_or(valid_session_id)
+            && name_fields(p.shared_name.as_deref(), p.name_revision)
+            && (p.name_revision.is_none() || (p.session_id.is_some() && p.binding.is_some()))
             && p.request_id.as_deref().is_none_or(|id| lower_hex(id, 32))
     })
 }
@@ -195,6 +251,7 @@ fn catalog(list: Catalog) -> bool {
     list.sessions.iter().all(|row| {
         let s = &row.fields;
         valid_session_id(&s.id)
+            && name_fields(s.shared_name.as_deref(), s.name_revision)
             && match (&s.pane_id, &s.terminal_id) {
                 (Some(pane), Some(terminal)) => validate_target(pane, terminal).is_ok(),
                 (None, None) => true, // Includes externally reserved sessions.
@@ -244,6 +301,14 @@ fn outline(index: Outline) -> bool {
 /// A launch receipt may be lost after the server has already created a pane.
 /// Never describe a schema mismatch as proof that an action did not run.
 pub(crate) fn validate(operation: &str, payload: String) -> Result<String, String> {
+    validate_reply(operation, payload, None)
+}
+
+pub(crate) fn validate_reply(
+    operation: &str,
+    payload: String,
+    request: Option<&serde_json::Value>,
+) -> Result<String, String> {
     let (valid, error) = match operation {
         "panes" => (
             matches(&payload, panes),
@@ -252,6 +317,22 @@ pub(crate) fn validate(operation: &str, payload: String) -> Result<String, Strin
         "catalog" => (
             matches(&payload, catalog),
             "历史会话列表格式不兼容，请运行连接自检 [catalog_schema]",
+        ),
+        "rename" => (
+            matches(&payload, |r: RenameResult| {
+                name_fields(Some(&r.shared_name), Some(r.name_revision))
+                    && request.is_none_or(|req| {
+                        if r.conflict {
+                            req["revision"] != r.name_revision
+                        } else {
+                            req["name"] == r.shared_name
+                                && r.name_revision
+                                    .checked_sub(1)
+                                    .is_some_and(|v| req["revision"] == v)
+                        }
+                    })
+            }),
+            "无法核对共享名称，请刷新查看保存结果 [rename_schema]",
         ),
         "models" => (
             matches(&payload, models),
@@ -280,6 +361,14 @@ pub(crate) fn validate(operation: &str, payload: String) -> Result<String, Strin
     if valid {
         Ok(payload)
     } else {
+        let path = match operation {
+            "panes" => "/result/panes",
+            "catalog" => "/sessions",
+            _ => return Err(error.into()),
+        };
+        if let Some(clean) = without_bad_names(&payload, path) {
+            return validate(operation, clean);
+        }
         Err(error.into())
     }
 }
@@ -319,8 +408,62 @@ mod tests {
         }
         assert_eq!(
             operations,
-            HashSet::from(["history", "outline", "catalog", "models", "panes", "launch", "finish"])
+            HashSet::from([
+                "history", "outline", "catalog", "models", "panes", "launch", "finish", "rename"
+            ])
         );
+    }
+
+    #[test]
+    fn broken_names_drop_only_the_bad_pair_and_never_repair_identity() {
+        let row = json!({"id":"aaaaaaaa-bbbb-cccc-dddd-001122334455", "title":"original",
+            "updated":1, "sharedName":"研究", "nameRevision":3});
+        let broken = json!({"id":"aaaaaaaa-bbbb-cccc-dddd-001122334456", "title":"other",
+            "updated":2, "sharedName":"private\nname", "nameRevision":4});
+        let list = json!({"sessions":[row, broken]});
+        let clean = validate("catalog", list.to_string()).unwrap();
+        assert!(!clean.contains("private"));
+        let data: Value = serde_json::from_str(&clean).unwrap();
+        assert_eq!(data["sessions"][0], row);
+        assert_eq!(data["sessions"][1]["title"], "other");
+        assert!(data["sessions"][1].get("nameRevision").is_none());
+
+        let mut pane = json!({"pane_id":"w4:pA","terminal_id":"term_abc","tab_id":"w4:t7",
+            "sharedName":"private", "nameRevision":4});
+        let panes = |p: &Value| validate("panes", json!({"result":{"panes":[p]}}).to_string());
+        assert!(!panes(&pane).unwrap().contains("sharedName"));
+        pane["binding"] = json!("a".repeat(64));
+        pane["sessionId"] = row["id"].clone();
+        assert!(panes(&pane).unwrap().contains("sharedName"));
+        for revision in [
+            json!(-1),
+            json!(4294967296u64),
+            json!("1"),
+            Value::Null,
+            json!(0),
+        ] {
+            pane["nameRevision"] = revision;
+            assert!(!panes(&pane).unwrap().contains("sharedName"));
+        }
+        pane["binding"] = json!("invalid");
+        assert!(panes(&pane).is_err());
+    }
+
+    #[test]
+    fn rename_receipts_match_the_edit_or_report_a_conflict() {
+        let request = json!({"name":"研究", "revision":4});
+        let valid = |name: &str, revision: u32, conflict: bool| {
+            let data = json!({"sharedName":name,"nameRevision":revision,"conflict":conflict});
+            validate_reply("rename", data.to_string(), Some(&request)).is_ok()
+        };
+        assert!(valid("研究", 5, false));
+        assert!(valid("其他", 6, true));
+        assert!(valid("", 0, true));
+        assert!(!valid("研究", 4, false));
+        assert!(!valid("研究", 4, true));
+        assert!(!valid("其他", 5, false));
+        assert!(!valid("a\nb", 5, true));
+        rejected("rename", json!({"sharedName":"private","nameRevision":1}));
     }
 
     #[test]

@@ -12,7 +12,9 @@ html:has(.hd-root) { overscroll-behavior-x:none; }
   background:#242424; border:1px solid #373737; border-radius:100%; height:45px; width:45px;
 }
 .hd-mobilebar .hd-current { flex-direction:column; align-items:flex-start; gap:0; min-width:0; flex:1; padding:0 2px; }
-.hd-current b { font-size:17px; font-weight:600; display:flex; align-items:center; gap:4px; }
+.hd-current b { max-width:100%; font-size:17px; font-weight:600; display:flex; align-items:center; gap:4px; }
+.hd-current b span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.hd-current b svg { flex:none; }
 .hd-current small { color:#aaa; font-size:12px; font-weight:400; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .hd-tools { display:flex; align-items:center; width:auto; padding:0 2px; border-radius:26px; }
 .hd-tools button { width:41px; padding:0; border-radius:50%; }

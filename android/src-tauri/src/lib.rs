@@ -59,6 +59,7 @@ pub fn run() {
             ipc::herdr_catalog,
             ipc::herdr_models,
             ipc::herdr_launch,
+            ipc::herdr_rename,
             ipc::herdr_finish,
             ipc::herdr_read,
             ipc::herdr_check,

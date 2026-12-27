@@ -18,7 +18,7 @@ import { ReadSize, useReadSize } from '../../../ui/direct/Outline';
 import { SpeechSettings } from '../../../ui/direct/Speech';
 import '@xterm/xterm/css/xterm.css';
 import './herdr.css';
-import { Sidebar, Timeline, identity, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../../ui/direct/Conversations';
+import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../../ui/direct/Conversations';
 import './chat.css';
 import '../../../ui/direct/outline.css';
 
@@ -410,7 +410,7 @@ export default function Herdr() {
         <nav className="hd-mobilebar">
           <button className="hd-circle" aria-label="打开会话列表" disabled={blocked} onClick={openList}><Menu size={22}/></button>
           <button className="hd-current" aria-label="选择会话" disabled={blocked} onClick={openList}>
-            <b>{pane?name(pane):appTitle}<ChevronDown size={14}/></b>
+            <b><span>{pane?label(pane,name(pane)):appTitle}</span><ChevronDown size={14}/></b>
             <small>{pane?<><StatusDot pane={pane}/>{pane.pane_id} · {status(pane)}</>:serverLabel()}</small>
           </button>
           <div className="hd-tools">

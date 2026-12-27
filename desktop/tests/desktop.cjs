@@ -928,6 +928,68 @@ async function systemKeys(page) {
   assert.equal((await calls(page,'herdr_test')).at(-1).source,'rsa')
 }
 
+async function names(page) {
+  await connect(page)
+  const click=name=>button(page,name).click()
+  const edit=()=>click('管理会话 w4:p1')
+  const shared=page.getByLabel('共享名称',{exact:true})
+  const subject=text=>page.locator('.subject').getByRole('heading',{name:text,exact:true}).waitFor()
+  await edit()
+  await page.getByLabel('本机备注').fill('私人笔记')
+  await click('保存')
+  await subject('私人笔记')
+  assert.equal((await calls(page,'herdr_rename')).length,0)
+  await edit()
+  assert.equal(await shared.inputValue(),'')
+  await shared.fill('甲'.repeat(65))
+  assert(await button(page,'保存共享名称').isDisabled())
+  await shared.fill('我的实验')
+  // Another client wins after the editor opened, before the next snapshot.
+  await page.evaluate(()=>Object.assign(codexPane,{sharedName:'远端修改',nameRevision:1}))
+  await click('保存共享名称')
+  await page.getByText(/其他设备已改为/).waitFor()
+  assert.equal(await shared.inputValue(),'我的实验')
+  assert(await button(page,'保存共享名称').isDisabled())
+  await snapshot(page,'name-conflict')
+  await click('保留我的修改')
+  await click('保存共享名称')
+  await subject('我的实验')
+  assert.deepEqual((await calls(page,'herdr_rename')).map(a=>a.revision),[0,1])
+  assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes('我的实验')))
+  const search=page.getByLabel('搜索会话')
+  for(const q of ['预测误差','我的实验','私人笔记']){
+    await search.fill(q)
+    await pane(page,1).waitFor()
+  }
+  await search.fill('')
+  await click('历史会话')
+  const sheet=page.locator('.hs-sheet')
+  await sheet.getByText('我的实验',{exact:true}).waitFor()
+  await sheet.getByLabel('搜索历史').fill('已打开的会话')
+  await sheet.getByText('我的实验',{exact:true}).waitFor()
+  await page.evaluate(()=>{Object.assign(codexPane,{sharedName:'另一台设备',nameRevision:3});window.dispatchEvent(new Event('focus'))})
+  await sheet.getByText('另一台设备',{exact:true}).waitFor()
+  await click('返回会话列表')
+  await subject('另一台设备')
+  await edit()
+  await shared.fill('草稿')
+  await page.evaluate(()=>{qa.renameError=true})
+  await click('保存共享名称')
+  await page.getByText(/共享名称未确认/).waitFor()
+  assert.equal(await shared.inputValue(),'草稿')
+  await page.evaluate(()=>{
+    Object.assign(codexPane,{sessionId:qa.panes[1].sessionId,binding:'e'.repeat(64),sharedName:'',nameRevision:0})
+    window.dispatchEvent(new Event('focus'))
+  })
+  await page.getByText('会话已变化，请重新选择。').waitFor()
+  assert(await button(page,'保存共享名称').isDisabled())
+  await click('取消')
+  await pane(page,1).getByText('私人笔记').waitFor()
+  assert.equal((await calls(page,'herdr_rename')).length,3,'no blind retry after a failure')
+  assert.equal((await calls(page,'herdr_focus')).length,0)
+  assert.equal((await calls(page,'herdr_send')).length,0)
+}
+
 async function reconnect(page) {
   await page.clock.install()
   await connect(page)
@@ -959,7 +1021,7 @@ async function main() {
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
       ['agent-status',agentStatus],['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
-      ['reconnect',reconnect],
+      ['reconnect',reconnect],['names',names],
     ]
     const failed=[]
     for (const [name,test] of cases) {

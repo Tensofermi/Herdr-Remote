@@ -18,6 +18,18 @@ pub struct LaunchRequest {
     pub effort: Option<String>,
 }
 
+/// Rename a verified conversation. An empty name clears it, advancing the
+/// revision so a concurrent editor cannot silently revive the old value.
+pub struct RenameRequest {
+    pub pane_id: String,
+    pub terminal_id: String,
+    pub binding: String,
+    pub kind: String,
+    pub session_id: String,
+    pub name: String,
+    pub revision: u32,
+}
+
 /// Omit all four navigation options for the latest messages. At most one of
 /// outline, around, before or after can be active.
 pub struct HistoryRequest {
@@ -41,6 +53,12 @@ pub(crate) const IDENTITY: &str = concat!(
     include_str!("../remote/providers/agy.py"),
     "\n",
     include_str!("../remote/herdr_identity.py"),
+);
+
+pub(crate) const MANAGEMENT: &str = concat!(
+    include_str!("../remote/herdr_aliases.py"),
+    "\n",
+    include_str!("../remote/herdr_manage.py"),
 );
 
 pub(crate) fn with_identity(body: &[u8]) -> Vec<u8> {
@@ -88,10 +106,11 @@ async fn manage(
     };
     let operation = request["op"].as_str().ok_or("缺少操作类型")?;
     let payload = STANDARD.encode(request.to_string());
-    let mut script = with_identity(include_bytes!("../remote/herdr_manage.py"));
+    let mut script = with_identity(MANAGEMENT.as_bytes());
     script.extend_from_slice(format!("\nrun('{payload}', '{catalog}', '{models}')\n").as_bytes());
     let response = side_channel(ssh, "exec python3 -I -B -".into(), script).await?;
-    crate::contract::validate(operation, response)
+    state.session(gen)?;
+    crate::contract::validate_reply(operation, response, Some(&request))
 }
 
 fn check_kind(kind: &str) -> Result<(), String> {
@@ -106,6 +125,19 @@ pub(crate) fn valid_session_id(id: &str) -> bool {
         && id.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
             _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    name.len() <= 64 * 4
+        && name.trim() == name
+        && name.chars().count() <= 64
+        && !name.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
         })
 }
 
@@ -308,6 +340,37 @@ impl Sessions {
                 "model":model, "effort":effort
             }),
             session_id.is_some(),
+        )
+        .await
+    }
+
+    pub async fn rename(&self, gen: u64, request: RenameRequest) -> Result<String, String> {
+        let RenameRequest {
+            pane_id,
+            terminal_id,
+            binding,
+            kind,
+            session_id,
+            name,
+            revision,
+        } = request;
+        check_kind(&kind)?;
+        check_binding(&binding)?;
+        validate_target(&pane_id, &terminal_id)?;
+        if !valid_session_id(&session_id) {
+            return Err("请重新选择已确认身份的会话".into());
+        }
+        if !valid_name(&name) {
+            return Err("共享名称最多 64 个字符，请去除首尾空格、换行和控制字符".into());
+        }
+        manage(
+            self,
+            gen,
+            serde_json::json!({
+                "op":"rename", "pane":pane_id, "terminal":terminal_id, "binding":binding,
+                "kind":kind, "session":session_id, "name":name, "revision":revision
+            }),
+            false,
         )
         .await
     }
@@ -553,6 +616,26 @@ mod tests {
         assert!(!valid_session_id(&id.to_uppercase()));
         assert!(!valid_session_id(&id.replace('-', "_")));
         assert!(!valid_session_id(&format!("{id};")));
+    }
+
+    #[test]
+    fn names_are_single_line_unicode_and_empty_clears() {
+        assert!(valid_name(""));
+        assert!(valid_name("阅读 · 研究 👩‍💻"));
+        assert!(valid_name(&"🧭".repeat(64)));
+        assert!(!valid_name(&"🧭".repeat(65)));
+        for invalid in [
+            " a",
+            "a　",
+            "a\tb",
+            "a\u{061c}",
+            "\u{202e}abc",
+            "a\u{2069}",
+            "a\u{2028}b",
+            "a\nb",
+        ] {
+            assert!(!valid_name(invalid));
+        }
     }
 
     #[test]

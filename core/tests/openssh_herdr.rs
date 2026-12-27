@@ -1,7 +1,9 @@
 //! Linux-only test launched in a private working directory by tools/ci/openssh.py.
 #![cfg(target_os = "linux")]
 
-use herdr_core::{probe, test_connection, DeviceSecret, Profile, Sessions, TerminalEvents};
+use herdr_core::{
+    probe, test_connection, DeviceSecret, Profile, RenameRequest, Sessions, TerminalEvents,
+};
 use serde_json::Value;
 use std::{
     env, fs,
@@ -69,6 +71,48 @@ async fn panel(client: &Sessions, id: &str) -> Value {
         .find(|pane| pane["pane_id"] == id)
         .expect("missing native pane")
         .clone()
+}
+
+async fn rename(client: &Sessions, pane: &Value, name: &str) -> Value {
+    let request = RenameRequest {
+        pane_id: pane["pane_id"].as_str().unwrap().into(),
+        terminal_id: pane["terminal_id"].as_str().unwrap().into(),
+        binding: pane["binding"].as_str().unwrap().into(),
+        kind: "cc".into(),
+        session_id: pane["sessionId"].as_str().unwrap().into(),
+        name: name.into(),
+        revision: pane["nameRevision"].as_u64().unwrap().try_into().unwrap(),
+    };
+    serde_json::from_str(&client.rename(1, request).await.unwrap()).unwrap()
+}
+
+async fn check_names(first: &Sessions, second: &Sessions) {
+    let id = env::var("TEST_ALIAS_PANE").unwrap();
+    let a = panel(first, &id).await;
+    let b = panel(second, &id).await;
+    assert_eq!(a["nameRevision"], 0);
+    assert_eq!(b["nameRevision"], 0);
+    let saved = rename(first, &a, "论文实验").await;
+    assert_eq!(saved["conflict"], false);
+    let current = panel(second, &id).await;
+    assert_eq!(current["sharedName"], "论文实验");
+    assert_eq!(current["nameRevision"], saved["nameRevision"]);
+    let catalog: Value =
+        serde_json::from_str(&second.catalog(1, "cc".into()).await.unwrap()).unwrap();
+    let session = &catalog["sessions"][0];
+    assert_eq!(session["id"], current["sessionId"]);
+    assert_eq!(session["sharedName"], "论文实验");
+    assert_eq!(session["title"], "Original title");
+    let stale = rename(second, &b, "stale").await;
+    assert_eq!(stale["conflict"], true);
+    assert_eq!(stale["sharedName"], "论文实验");
+    assert_eq!(rename(second, &current, "").await["conflict"], false);
+    // A delayed old request must not resurrect a cleared name.
+    assert_eq!(rename(first, &a, "replayed").await["conflict"], true);
+    let cleared = panel(first, &id).await;
+    assert_eq!(cleared["sharedName"], "");
+    assert_ne!(cleared["nameRevision"], saved["nameRevision"]);
+    assert_eq!(cleared["binding"], a["binding"]);
 }
 
 #[tokio::test]
@@ -159,6 +203,10 @@ async fn openssh_herdr() {
         }
     }
     println!("PASS both clients share the native pane and terminal");
+
+    check_names(&first, &second).await;
+    assert_eq!(panel(&second, &id).await["focused"], true);
+    println!("PASS two devices rename, check history, reject stale edits and clear without switching focus");
 
     let starts = fs::metadata("python-starts").unwrap().len();
     assert!(starts > 0);

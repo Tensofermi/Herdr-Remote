@@ -21,6 +21,7 @@ const panes = [
   binding:(i+1).toString(16).padStart(64,'0'),
   processBinding:(i+20).toString(16).padStart(64,'0'),
   sessionId:'30000000-1234-4abc-8123-00000000000'+i,
+  sharedName:'', nameRevision:0,
   cwd: '/srv/demo/demo', foreground_cwd: '/srv/demo/demo',
   terminal_title_stripped: agent + ' · demo', terminal_title: agent + ' · demo',
 }))
@@ -63,7 +64,7 @@ function bridge({photoPath,model,panes,harnesses}) {
     gen:0,copy:false,genCount:0,opens:[],writes:[],uploads:0,closes:[],reads:[],errors:[],
     alive:[],resizes:[],invalidPath:false,hold:false,history:[],focus:[],sends:[],keys:[],
     update:'',holdRead:'',outlineUnavailable:false,settingsOpened:false,
-    catalog:[], modelLookups:[], launches:[], finishes:[], created:[],
+    catalog:[], modelLookups:[], launches:[], finishes:[], created:[], renames:[],
     rejectNext:'', deferNext:'', nextBusy:false, nextState:'ready', checks:[], fallback:false,
   }
   const pendingReads = []
@@ -170,6 +171,16 @@ function bridge({photoPath,model,panes,harnesses}) {
           }
           if(testFixtures.listMode==='malformed')return '{'
           return reply(cmd,JSON.stringify({result:{panes:testFixtures.listMode==='empty'?[]:panes}}))
+        }
+        case 'herdr_rename': {
+          const p=panes.find(p=>p.pane_id===paneId)
+          if(gen!==state.gen||!p||p.terminal_id!==terminalId||p.binding!==binding||p.sessionId!==args.sessionId||
+              p.agent!==harnesses.find(h=>h.kind===args.kind)?.agent||p.nameRevision!==args.revision)
+            fail('invalid rename target')
+          state.renames.push(args)
+          p.sharedName=args.name
+          p.nameRevision++
+          return JSON.stringify({sharedName:p.sharedName,nameRevision:p.nameRevision,conflict:false})
         }
         case 'herdr_check':
           if(typeof args.focused!=='boolean')fail('focus requirement missing')
@@ -1456,6 +1467,28 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await tap('取消')
     await assertPinned()
     await shot('pinned')
+    assert.equal((await read()).renames.length,0,'local notes and pins stay on the phone')
+    await tap('管理会话 '+agy2.pane_id)
+    const sharedName=drawer.getByLabel('共享名称',{exact:true})
+    assert.equal(await sharedName.inputValue(),'')
+    await tap('使用本机备注')
+    assert.equal(await sharedName.inputValue(),'图表分析')
+    const longName='图表分析 · 核对各组原始数据与误差的分布情况'
+    await sharedName.fill(longName)
+    await shot('shared-name')
+    await tap('保存共享名称')
+    await rows.first().getByText(longName).waitFor()
+    await select(agy2)
+    await page.locator('.hd-current b').getByText(longName).waitFor()
+    await view('shared-name-narrow',320,640)
+    await tap('打开会话列表')
+    await tap('管理会话 '+agy2.pane_id)
+    await tap('清空共享名称')
+    await tap('清除共享名称')
+    await rows.first().getByText('图表分析').waitFor()
+    await assertPinned()
+    assert.deepEqual((await read()).renames.map(r=>[r.kind,r.name,r.revision]),[['gm',longName,0],['gm','',1]])
+    ok('explicit name sharing, narrow title and fallback to the private note after clearing')
     await select(codex)
     ok('key setup, automatic drawer, five independent agents, filtering, pin and local alias')
 

@@ -46,6 +46,9 @@ ERRORS = {
     "resume_unverified": "无法确认该历史会话已空闲且属于当前目录，请刷新",
     "close_unsafe": "面板忙碌、存在分屏或归属不明，已拒绝关闭",
     "session_changed": "会话已变化，请刷新后再关闭",
+    "name_invalid": "共享名称无效，请输入最多 64 个字符的单行文字",
+    "name_changed": "会话已变化，请重新选择后再命名",
+    "name_unavailable": "无法确认共享名称，请刷新并检查远端存储权限",
     "shell_changed": "终端状态已变化，请重新检查",
     "close_unconfirmed": "关闭结果未确认，请刷新列表核对",
     "operation_unsupported": "不支持的操作",
@@ -261,6 +264,7 @@ def panes(device):
         except (Refused, OSError, KeyError, TypeError, ValueError):
             if p.get("agent") and not p.get("binding"):
                 p.setdefault("identityReason", "暂时无法核对面板的前台进程")
+    attach_names(snap["panes"])
     return {"id": "mobile", "result": {"type": "pane_list", "panes": snap["panes"]}}
 
 
@@ -466,6 +470,9 @@ def run(payload, source, model_source):
         elif op == "catalog":
             require(req["kind"] in KINDS)
             result = catalog["catalog_reply"](req["kind"])
+            attach_names(result["sessions"], req["kind"])
+        elif op == "rename":
+            result = rename(req)
         elif op == "models":
             require(req["kind"] in KINDS)
             result = {"models": models["models"](req["kind"])}

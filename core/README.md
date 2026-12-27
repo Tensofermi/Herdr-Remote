@@ -12,7 +12,11 @@
 
 ## 接口契约
 
-[contract.rs](src/contract.rs) 同时定义七类远端响应的 Rust 结构和前端类型来源。修改结构后从仓库根目录执行 `cargo test --manifest-path core/Cargo.toml contract::wire_types::write -- --ignored`，把生成的 [wire.generated.ts](../ui/direct/wire.generated.ts) 一起提交。常规测试检查生成文件是否一致，并验证 Python 产生的样例。更新助手格式时参照[样本记录](tests/fixtures/providers/README.md)。
+[contract.rs](src/contract.rs) 定义远端响应的 Rust 结构和前端类型来源。修改结构后从仓库根目录执行 `cargo test --manifest-path core/Cargo.toml contract::wire_types::write -- --ignored`，把生成的 [wire.generated.ts](../ui/direct/wire.generated.ts) 一起提交。常规测试检查生成文件是否一致，并验证 Python 产生的样例。更新助手格式时参照[样本记录](tests/fixtures/providers/README.md)。
+
+面板和历史列表附带可选的 `sharedName` 与 `nameRevision`。版本 0 表示从未命名，缺少版本时禁止共享写入。调用 `Sessions::rename` 时提交打开编辑器后开始修改时的版本，空名称表示清除。冲突返回最新名称及版本，客户端应保留输入并让用户决定。写入结果不明确时只重新读取，不自动重发。
+
+[名称存储](remote/herdr_aliases.py)按服务器账号、助手和会话 ID 隔离。每次完整列表读取一次 JSON，空探针不读取。写入使用独立文件锁、同目录原子替换及 2 MiB 上限。清除时保留版本，防止迟到的请求恢复旧名称。目录权限为 `0700`，文件为 `0600`。遇到异常权限、符号链接或损坏文件时保留原文件，停用共享写入。
 
 ## 代码边界
 

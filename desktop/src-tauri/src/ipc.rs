@@ -147,6 +147,35 @@ async fn herdr_launch(
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
+async fn herdr_rename(
+    state: Session<'_>,
+    gen: u64,
+    pane_id: String,
+    terminal_id: String,
+    binding: String,
+    kind: String,
+    session_id: String,
+    name: String,
+    revision: u32,
+) -> Result<String, String> {
+    state
+        .rename(
+            gen,
+            herdr_core::RenameRequest {
+                pane_id,
+                terminal_id,
+                binding,
+                kind,
+                session_id,
+                name,
+                revision,
+            },
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
 async fn herdr_history(
     state: Session<'_>,
     gen: u64,
@@ -207,6 +236,7 @@ pub(crate) fn run() {
             herdr_catalog,
             herdr_models,
             herdr_launch,
+            herdr_rename,
             herdr_finish,
             herdr_read,
             herdr_check,

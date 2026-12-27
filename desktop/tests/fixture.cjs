@@ -23,6 +23,7 @@ module.exports = function install({system,blocked,blank}) {
       pane_id:'w4:p'+n, terminal_id:'term_'+String(n).padStart(14,'0'),
       workspace_id:'w4', tab_id:'w4:t'+n, agent:agents[kind], agent_status:'idle',
       focused:n===1, revision:1, binding:hex(n), processBinding:hex(100+n),
+      sharedName:'', nameRevision:0,
       terminal_title_stripped:title, terminal_title:title, sessionId:uuid(n),
       cwd:'/srv/demo/demo', foreground_cwd:'/srv/demo/demo', ...extra,
     }
@@ -176,6 +177,17 @@ module.exports = function install({system,blocked,blank}) {
         return state.listMode==='malformed'?'{' : JSON.stringify({result:{watching:state.watching,panes:state.listMode==='empty'?[]:panes}})
       case 'herdr_models': return JSON.stringify({models:[{id:kind+'-test',name:'Test',efforts:['low','high']}]})
       case 'herdr_catalog': return JSON.stringify(state.catalogOverride || {sessions:saved[kind]})
+      case 'herdr_rename': {
+        if(!p || p.binding!==binding || !binding || p.terminal_id!==terminalId ||
+            agents[kind]!==p.agent || p.sessionId!==a.sessionId) fail('rename target changed')
+        if(state.renameError) throw new Error('共享名称暂不可用')
+        const conflict=p.nameRevision!==a.revision
+        if(!conflict){
+          p.sharedName=a.name
+          p.nameRevision++
+        }
+        return JSON.stringify({sharedName:p.sharedName,nameRevision:p.nameRevision,conflict})
+      }
       case 'herdr_launch': return JSON.stringify(launch(a))
       case 'herdr_history': return JSON.stringify(state.historyOverride || history(a))
       case 'herdr_read': return '终端记录 '+paneId+'\n'+(state.liveText||'已完成示例导入。')

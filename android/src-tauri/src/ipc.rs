@@ -160,6 +160,35 @@ pub(crate) async fn herdr_launch(
         .await
 }
 
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub(crate) async fn herdr_rename(
+    state: State<'_, Arc<Sessions>>,
+    gen: u64,
+    pane_id: String,
+    terminal_id: String,
+    binding: String,
+    kind: String,
+    session_id: String,
+    name: String,
+    revision: u32,
+) -> Result<String, String> {
+    state
+        .rename(
+            gen,
+            herdr_core::RenameRequest {
+                pane_id,
+                terminal_id,
+                binding,
+                kind,
+                session_id,
+                name,
+                revision,
+            },
+        )
+        .await
+}
+
 #[tauri::command]
 pub(crate) async fn herdr_finish(
     state: State<'_, Arc<Sessions>>,

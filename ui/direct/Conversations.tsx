@@ -4,7 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
-import { scope, serverLabel } from './profiles';
+import { serverLabel } from './profiles';
+import { SessionNames, panelKey, localNote, pinned } from './SessionNames';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
 import type { History as Result, Message as Turn, PaneList } from './wire.generated';
 import { activity, activityText, annotate, invalidate, working as isWorking, type Pane } from './agentStatus';
@@ -19,7 +20,6 @@ import { SpeechButton } from './Speech';
 import { stopSpeech } from './speechPlayer';
 
 export type { Pane } from './agentStatus';
-const panelKey = (p: Pane) => scope() + '/' + p.pane_id + '/' + p.terminal_id;
 export const identity = (p: Pane) => [panelKey(p),p.agent||'-',p.binding||'-'].join('/');
 // If the selected terminal briefly loses its binding, keep its reader and
 // draft keys. Every operation still uses the latest pane record.
@@ -34,9 +34,7 @@ export const status = (p: Pane) => p.stale ? '未知' : p.agent ? activityText[a
   awaitingIdentity(p) ? '正在核对会话' : shellReady(p) ? '等待命令' : '在线';
 export const StatusDot = ({pane}:{pane:Pane}) => <i aria-hidden="true" className="hd-state" data-state={activity(pane)}/>;
 const original = (p: Pane) => p.terminal_title_stripped?.trim() || p.cwd?.split('/').pop() || name(p);
-const alias = (p:Pane) => localStorage.getItem('herdr.alias.'+panelKey(p)) || '';
-const pinned = (p:Pane) => localStorage.getItem('herdr.pin.'+panelKey(p))==='1';
-export const label = (p:Pane) => alias(p) || original(p);
+export const label = (p:Pane, fallback = original(p)) => p.sharedName || localNote(p) || fallback;
 
 // A closed SSH channel can deliver a late reply before React commits the
 // reconnect render. Check the live transport even in that same event loop turn.
@@ -208,8 +206,10 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
     return ()=>{clearTimeout(first);clearTimeout(second)};
   },[gen,selected,waiting,direct]);
   const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
+  // Reading a local note from storage doesn't invalidate the parent title.
+  const localChanged=()=>setList(rows=>rows.slice());
   return { gen, list, isCurrent, current, viewKey:selected, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
-    choose, error, loading, refresh, drawer, setDrawer };
+    choose, error, loading, refresh, drawer, setDrawer, localChanged };
 }
 type Agents = ReturnType<typeof useAgents>;
 
@@ -225,8 +225,6 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
   const finishing=useRef(false);
   const [q,setQ] = useState('');
   const [editing,edit] = useState<Pane>();
-  const [title,rename] = useState('');
-  const [pin,setPin] = useState(false);
   const start = useRef(0);
   const live=editing && a.list.find(p=>identity(p)===identity(editing));
   const closable=!blocked&&!!(live?.can_close && (shellReady(live) ||
@@ -261,7 +259,7 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
       if(a.isCurrent()) {setClosing(false);confirmClose(false);edit(undefined);void a.refresh();}
     }
   }
-  const matches = a.list.filter(p => [name(p), label(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+  const matches = a.list.filter(p => [name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
     .sort((p,r)=>Number(pinned(r))-Number(pinned(p)));
   const launcher=launch&&<div className="hd-overlay">
     <SessionManager gen={a.gen} panes={a.list} current={a.current} history={launch==='history'}
@@ -292,7 +290,7 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
           <span className="hd-name">{pinned(p)&&<Pin size={14}/>}{label(p)}</span>
           <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
           </button>
-          <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>{edit(p);rename(alias(p));setPin(pinned(p));}}><MoreHorizontal size={20}/></button>
+          <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
         </div>)}
       </div>
       <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
@@ -301,16 +299,9 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
       </button>
       {rail?.footer||<button className="hd-device" disabled={blocked} onClick={settings}><span className="hd-dot"/><strong>{serverLabel()}</strong><Settings2 size={20} className="hd-push"/></button>}
       {editing && <div className="hd-overlay hd-edit" onClick={cancel}>
-        <form onClick={e=>e.stopPropagation()} onSubmit={e=>{
-          e.preventDefault();
-          if(confirming||finishing.current)return;
-          const k=panelKey(editing);
-          if(title.trim()) localStorage.setItem('herdr.alias.'+k,title.trim()); else localStorage.removeItem('herdr.alias.'+k);
-          if(pin) localStorage.setItem('herdr.pin.'+k,'1'); else localStorage.removeItem('herdr.pin.'+k);
-          edit(undefined);
-        }}>
-          <b>{name(editing)} · {editing.pane_id}</b>
-          {confirming?<div className="hs-confirm">
+        <SessionNames gen={a.gen} pane={editing} live={live} title={name(editing)+' · '+editing.pane_id}
+          original={original(editing)} isCurrent={a.isCurrent} refresh={a.refresh} pending={finishing}
+          dismiss={saved=>{if(saved)a.localChanged();edit(undefined)}} confirm={confirming&&<div className="hs-confirm">
             <h3>关闭这个终端？</h3>
             <p>{label(editing)}</p>
             <p>将从手机和电脑的 Herdr 中关闭此终端，清除对应的本机草稿。已保存的聊天历史会保留。</p>
@@ -320,16 +311,12 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
               <button type="button" disabled={closing} onClick={cancel}>取消</button>
               <button type="button" className="hs-danger" disabled={!closable||closing} onClick={finish}>{closing?'正在关闭…':'确认关闭'}</button>
             </div>
-          </div>:<>
-          <label>本机备注<input aria-label="本机备注" type="text" placeholder={original(editing)} value={title} onChange={e=>rename(e.target.value)} maxLength={64}/></label>
-          <label><input type="checkbox" checked={pin} onChange={e=>setPin(e.target.checked)}/> 置顶会话</label>
+          </div>}>
           <div className="hs-close">
-            <button type="button" disabled={!closable} onClick={()=>confirmClose(true)}>关闭终端</button>
+            <button type="button" disabled={!closable} onClick={()=>{if(!finishing.current)confirmClose(true)}}>关闭终端</button>
             <small>{closable?'从当前终端列表中移除，保留聊天历史。':reason}</small>
           </div>
-          <div className="hd-row"><button type="button" className="hd-push" onClick={cancel}>取消</button><button type="submit">保存</button></div>
-          </>}
-        </form>
+        </SessionNames>
       </div>}
     </aside>
     {rail&&launcher}
