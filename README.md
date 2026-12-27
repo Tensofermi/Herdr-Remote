@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.2 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.2 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.2 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.3 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.3 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.3 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -82,7 +82,7 @@ Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用
 
 长消息按段传输，客户端自动补读相邻分段，合并后再排版。超过当前阅读窗口时，点「加载前段」「加载后续分段」或页边的翻页按钮继续读。提问正文、目录和历史标题会去掉成对的 `<pasted_content>` 包装，服务器原文保持不变。
 
-客户端先按助手各自的记录类型选取公开内容。AGY 和 Claude Code 会区分行内代码、围栏代码中的示例与正文中的内部标记。Codex 直接使用公开消息字段。遇到无法判定的 AGY 内容，界面会提示核对实时终端。升级后重新连接并打开原会话即可重读服务器已有记录，无需重复提问。
+客户端先按助手各自的记录类型选取公开内容。AGY 和 Claude Code 会区分代码中的标签列表（如 `<think>+<answer>`）、完整示例与正文中的内部标记。Codex 直接使用公开消息字段。遇到无法判定的 AGY 内容，对话底部会提示核对实时终端。升级后重新连接并打开原会话即可重读服务器已有记录，无需重复提问。
 
 ### 直接操作 Herdr
 

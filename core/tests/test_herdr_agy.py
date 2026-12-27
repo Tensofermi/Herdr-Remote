@@ -117,7 +117,7 @@ class AgyHistoryTests(unittest.TestCase):
         first = "如何在文档中显示 `<think>`？"
         answer = "前言。\n\n示例一是 `<think>`。\n\n示例二也是 `<think>`。\n\n结尾。"
         second = "请比较 `<think>` 和 `<think>` 的写法。"
-        short = "两处都是 `<think>`。"
+        short = "两处都是 `<think>`。也可写作 `<think><answer>` 或 `<analysis> → <result>、<score>`。"
         self.question(first)
         self.append("PLANNER_RESPONSE", answer, tool_calls=[call("read_file")], analysis="PRIVATE")
         self.question(second)
@@ -140,6 +140,14 @@ class AgyHistoryTests(unittest.TestCase):
             "<thinking>PRIVATE</thinking>，示例 `<think>`",
             "`<think>` <analysis>PRIVATE</analysis>",
             "`<think>PRIVATE</think>`",
+            "`<think>PRIVATE<answer>`",
+            "`<think>隐藏内容<answer>`",
+            "`<think>+<tool_result>`",
+            "`<think>+<answer>` <thinking>PRIVATE</thinking>",
+            "`<think>+<answer>PRIVATE`",
+            "`<think>+<answer>",
+            "`<think>+<answer>` <tool_result>PRIVATE</tool_result>",
+            "`<think>+<answer>` <ADDITIONAL_METADATA>PRIVATE",
             "`<think>PRIVATE",
             r"\`<think>`PRIVATE",
             "``<think>``PRIVATE",
@@ -173,7 +181,8 @@ class AgyHistoryTests(unittest.TestCase):
         self.question("对比两种写法")
         self.append("PLANNER_RESPONSE", tool_calls=[call("read_file")])
         self.append("GENERIC", "PRIVATE", exit_code=0)
-        reply = ("开头。`<think>示意</think><answer>蓝</answer>`\r\n"
+        reply = ("检查完成。\n\n| 样本 | `<think>+<answer>` 格式 |\n| --- | --- |\n| A | 合格 |\n\n"
+                 "示例：`<think>示意</think><answer>蓝</answer>`\r\n"
                  "两个符号 ``<think>...</think><answer>...</answer>``。\n"
                  "~~~xml\n<analysis>\n例子\n</analysis>\n<result>示范</result>\n~~~~\n"
                  "示范 `f('<thinking>示例</thinking>')` 和 `<answer>`。\n结尾。")
@@ -181,6 +190,7 @@ class AgyHistoryTests(unittest.TestCase):
         rows = self.read()
         self.assertEqual([r["role"] for r in rows], ["user", "activity", "activity", "assistant"])
         self.assertEqual(rows[-1]["text"], reply)
+        self.assertEqual(self.read(limit=1), rows[-1:])
         self.assertEqual(self.read("after", rows[2]["id"]), rows[-1:])
 
     def test_ambiguous_content_warns_on_affected_page_only(self):

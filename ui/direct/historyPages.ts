@@ -120,7 +120,8 @@ export function mergePrefetch(data: History, extra: History, plan: Prefetch) {
     (plan.partId !== undefined && extra.messages.some((t) => t.part?.id !== plan.partId))
   )
     return;
-  return combine(data, extra, 'before' in plan.cursor);
+  // Backfilling a missing prompt must not clear a warning on the current reply.
+  return combine(data, { ...extra, warning: extra.warning ?? data.warning }, 'before' in plan.cursor);
 }
 
 type Row = Message & { end?: number };

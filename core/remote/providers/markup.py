@@ -5,6 +5,11 @@ import re
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _TICKS = re.compile(r"`+")
 _TAG = re.compile(r"<(/?)(think|thinking|analysis)>", re.I)
+# A Markdown label can name several fields without giving their values,
+# e.g. <think>+<answer>. Only bare names separated by symbols or whitespace
+# qualify. Any prose, attributes or closing tags go through the normal checks.
+_NAME = r"<[A-Za-z][A-Za-z0-9_.:-]*>"
+_LABELS = re.compile(rf"{_NAME}(?:[^\w<`]*{_NAME})+")
 
 
 def _code_ranges(text):
@@ -40,8 +45,8 @@ def _code_ranges(text):
 
 
 def _example(sample):
-    """Require complete, non-nested examples, or an individual tag name."""
-    if _TAG.fullmatch(sample):
+    """Require complete, non-nested examples or payload-free tag names."""
+    if _TAG.fullmatch(sample) or _LABELS.fullmatch(sample):
         return True
     active = None
     count = 0
@@ -63,7 +68,7 @@ def _example(sample):
 def protocol_view(text):
     """Return an offset-preserving view for matching *only* protocol markup.
 
-    Do not grant arbitrary code a blanket exemption. A literal tag or balanced
+    Do not grant arbitrary code a blanket exemption. A tag list or balanced
     example is data. Metadata, tool envelopes, nested or incomplete private
     spans, and an isolated wrapped payload remain subject to provider policy.
     """

@@ -712,7 +712,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,openTerminal,
     }}>
       <div className="hd-transcript">
         {result?.more&&<button className="hd-older" disabled={locked} onClick={()=>void request('before')}>加载更早</button>}
-        {warning?<p role="status">{warning} <button onClick={()=>void request('refresh')}>刷新</button></p>:result?.limited&&<small>已显示最近可获取的记录</small>}
+        {!warning&&result?.limited&&<small>已显示最近可获取的记录</small>}
         {error&&<p role="alert">{error} <button onClick={()=>void request('refresh')}>重试</button></p>}
         {!result&&!error&&<p className="hd-wait">正在读取对话…</p>}
         {result?.snapshot&&<><div className="hd-fallback">{shellReady(pane)?'Bash · 命令将在此终端执行':pane.agent?'仅有终端输出':'终端输出'}</div><div className="hd-snapshot">{result.snapshot}</div></>}
@@ -727,6 +727,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,openTerminal,
         {result?.newer&&<button className="hd-older" disabled={locked} onClick={()=>void request('after')}>加载后续</button>}
         {!result?.newer&&working&&<div className="hd-working">正在处理…</div>}
         {usable(pane)&&activity(pane)==='blocked'&&<button className="hd-blocked" onClick={openTerminal}>等待确认，打开终端查看</button>}
+        {warning&&<p role="status">{warning} <button onClick={()=>void request('refresh')}>刷新</button></p>}
         {usable(pane)&&!!turns.length&&!result?.newer&&<LiveOutput gen={gen} pane={pane} paused={paused}/>}
       </div>
     </div>

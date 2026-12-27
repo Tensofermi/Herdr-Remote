@@ -101,6 +101,9 @@ test('split-answer prefetch targets the missing edge and rejects unrelated parts
 test('automatic paging seeks a missing question or the rest of the selected answer within bounds', () => {
   const long = page(sequence(36), { more: true });
   assert.deepEqual(planPrefetch(long, 'poll').cursor, { before: '0' });
+  const warned = { ...long, warning: 'agy_filtered' };
+  const prompt = page([row('q', 'question', 'user')]);
+  assert.equal(mergePrefetch(warned, prompt, planPrefetch(warned, 'poll')).warning, 'agy_filtered');
   assert.equal(planPrefetch(long, 'before'), undefined);
   assert.equal(planPrefetch(page(sequence(200), { more: true }), 'poll'), undefined);
   assert.equal(planPrefetch(page(sequence(198), { more: true }), 'poll').limit, 2);

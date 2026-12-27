@@ -1,6 +1,6 @@
 # Herdr Remote 桌面版
 
-桌面版 0.7.2 支持 Windows x64 和 macOS 13.3 及以上版本。Windows 安装包未做发行者签名，macOS 通用包采用本地签名，未经 Apple 公证。只使用自己核对过来源和校验值的安装包。
+桌面版 0.7.3 支持 Windows x64 和 macOS 13.3 及以上版本。Windows 安装包未做发行者签名，macOS 通用包采用本地签名，未经 Apple 公证。只使用自己核对过来源和校验值的安装包。
 
 ## 安装与连接
 

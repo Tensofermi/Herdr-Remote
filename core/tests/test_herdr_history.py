@@ -292,7 +292,7 @@ class HistoryTests(unittest.TestCase):
     def test_public_tag_examples_round_trip_across_sources_and_page_boundaries(self):
         prompt = "如何解释 `<think>` 和 `<think>示意</think><answer>甲</answer>`？"
         example = "<think>仅作示例</think><answer>乙</answer>"
-        start = "前言\n\n"
+        start = "前言\n\n| 示例 | `<think>+<answer>` |\n| --- | --- |\n| 甲 | 合格 |\n\n"
         # Split inside a tag. Classify public text before transport fragmentation.
         reply = (start + "字" * (self.h.MAX_TEXT - len(start) - 3) + "`" + example + "`\n\n"
                  + "```xml\n" + example + "\n```\n\n结尾保留。")

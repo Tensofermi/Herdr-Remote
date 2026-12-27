@@ -864,26 +864,37 @@ async function agyInlineCode(page) {
   // Synthetic public AGY records as returned by the history adapter.
   const pair='<think>示例文字</think><answer>示例结果</answer>'
   const template='<think>...</think><answer>...</answer>'
+  const labels='<think>+<answer>'
   const block='<think>甲 & 乙</think>\n<answer>2 < 3</answer>'
   const answer=[
     '示例标签是 `<think>`，后面的文字仍然可见。',
+    '| 样本 | `'+labels+'` 格式 |\n| --- | --- |\n| A | 合格 |',
     '格式为 `'+template+'`，例如 `'+pair+'`。',
     '```text\n'+block+'\n```',
     '示例结束。',
   ].join('\n\n')
-  await page.evaluate(text=>{
-    qa.historyOverride={more:false,messages:[
+  await page.evaluate(()=>{
+    qa.historyOverride={more:false,warning:'agy_filtered',messages:[
       {id:'a'.repeat(64),role:'user',text:'请检查示例标签'},
-      {id:'b'.repeat(64),role:'activity',text:'已检查示例文件'},
-      {id:'c'.repeat(64),role:'assistant',text},
+      ...Array.from({length:35},(_,i)=>({id:i.toString(16).padStart(64,'0'),role:'activity',text:'检查示例文件'})),
     ]}
-  },answer)
+  })
   await button(page,'刷新').click()
-  await feed.locator('.hd-activity').filter({hasText:'已检查示例文件'}).waitFor()
+  const warning=feed.getByRole('status').filter({hasText:'已隐藏'})
+  await warning.waitFor()
+  assert(await feed.evaluate(el=>el.scrollHeight>el.clientHeight))
+  await fits(page,warning)
+  await page.evaluate(text=>{
+    delete qa.historyOverride.warning
+    qa.historyOverride.messages.push({id:'c'.repeat(64),role:'assistant',text})
+  },answer)
+  await button(warning,'刷新').click()
+  await warning.waitFor({state:'detached'})
   const reply=feed.locator('.hd-message.assistant')
   async function checkExamples() {
     await reply.getByText(/示例结束。/).waitFor()
     assert.deepEqual(await reply.locator('p code').allTextContents(),['<think>',template,pair])
+    assert.equal(await reply.locator('th code').textContent(),labels)
     assert.equal((await reply.locator('pre code').innerText()).trimEnd(),block)
     assert.equal(await reply.locator('think, answer').count(),0,'examples must stay literal text')
   }
