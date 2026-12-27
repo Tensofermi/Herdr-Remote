@@ -181,8 +181,8 @@ class HistoryTests(unittest.TestCase):
         self.append(True, "good")
         self.append(True, "hidden", status="PENDING")
         self.append(True, "tool", tool_calls=[1])
-        self.append(False, "<thinking>private")
-        self.append(False, "reply")
+        self.append(False, "PRIVATE", type="GENERIC")
+        self.append(False, "reply", thinking="PRIVATE")
         with self.log.open("ab") as f:
             f.write(b'{"type":"USER_INPUT"')
         self.assertEqual([m["text"] for m in self.request()["messages"]], ["good", "reply"])
@@ -289,24 +289,47 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([r["role"] for r in rows].count("activity"), 4)
         self.assertEqual(self.request("outline")["prompts"], [dict(id=rows[0]["id"],text="请检查")])
 
+    def test_unsupported_assistant_shapes_warn_without_exposing_payloads(self):
+        for agent in ("codex", "claude", "agy"):
+            with self.subTest(agent=agent):
+                self.agent = agent
+                self.append(True, "继续")
+                self.append(False, {"text": "PRIVATE"})
+                if agent == "claude":
+                    self.append(False, [{"type": "future", "text": "PRIVATE"},
+                                        {"type": "text", "text": {"value": "PRIVATE"}}])
+                self.append(False, "下一条")
+                result = self.request()
+                self.assertEqual(result["warning"], "history_unsupported")
+                self.assertEqual([r["text"] for r in result["messages"]], ["继续", "下一条"])
+                self.assertNotIn("PRIVATE", json.dumps(result))
+                self.assertNotIn("warning", self.request("outline"))
+
     def test_public_tag_examples_round_trip_across_sources_and_page_boundaries(self):
-        prompt = "如何解释 `<think>` 和 `<think>示意</think><answer>甲</answer>`？"
+        prompt = "<think> 与 `<think>示意</think><answer>甲</answer>` 有何区别？"
         example = "<think>仅作示例</think><answer>乙</answer>"
         start = "前言\n\n| 示例 | `<think>+<answer>` |\n| --- | --- |\n| 甲 | 合格 |\n\n"
         # Split inside a tag. Classify public text before transport fragmentation.
         reply = (start + "字" * (self.h.MAX_TEXT - len(start) - 3) + "`" + example + "`\n\n"
-                 + "```xml\n" + example + "\n```\n\n结尾保留。")
+                 + "```xml\n" + example + "\n```\n\n<tool_result>示例</tool_result>\n"
+                 + "    <analysis> ⑴ ⊕ ∀ 🧪 </think> <think> 结尾保留。\n")
         for agent in ("codex", "claude", "agy"):
             with self.subTest(agent=agent):
                 self.agent = agent
                 self.append(True, prompt)
                 self.append(False, reply, thinking="PRIVATE")
-                rows = self.request()["messages"]
+                result = self.request()
+                self.assertNotIn("warning", result)
+                self.assertNotIn("PRIVATE", json.dumps(result))
+                rows = result["messages"]
                 self.assertEqual([r["role"] for r in rows], ["user", "assistant", "assistant"])
                 self.assertEqual(rows[0]["text"], prompt)
                 self.assertEqual(rows[1]["text"] + rows[2]["text"], reply)
                 self.assertEqual(self.request("outline")["prompts"], [{"id": rows[0]["id"], "text": prompt}])
                 self.assertEqual(self.request("after", rows[1]["id"], limit=1)["messages"], rows[2:])
+        catalog = load("herdr_catalog")
+        catalog.identity = self.h.identity
+        self.assertEqual([r["title"] for r in catalog._claude(Path(self.current["cwd"]), set())], [prompt])
 
     def test_reverse_reader_crosses_fixed_block_boundaries_and_skips_partial_tail(self):
         size = 128 * 1024

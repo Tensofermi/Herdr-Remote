@@ -865,22 +865,24 @@ async function agyInlineCode(page) {
   const pair='<think>示例文字</think><answer>示例结果</answer>'
   const template='<think>...</think><answer>...</answer>'
   const labels='<think>+<answer>'
+  const literal='正文 <think>示例</think>、<answer>甲</answer>、<future-tag>、<script>0</script>、<analysis> 后面的文字仍然可见。'
   const block='<think>甲 & 乙</think>\n<answer>2 < 3</answer>'
   const answer=[
     '示例标签是 `<think>`，后面的文字仍然可见。',
+    literal,
     '| 样本 | `'+labels+'` 格式 |\n| --- | --- |\n| A | 合格 |',
     '格式为 `'+template+'`，例如 `'+pair+'`。',
     '```text\n'+block+'\n```',
     '示例结束。',
   ].join('\n\n')
   await page.evaluate(()=>{
-    qa.historyOverride={more:false,warning:'agy_filtered',messages:[
+    qa.historyOverride={more:false,warning:'history_unsupported',messages:[
       {id:'a'.repeat(64),role:'user',text:'请检查示例标签'},
       ...Array.from({length:35},(_,i)=>({id:i.toString(16).padStart(64,'0'),role:'activity',text:'检查示例文件'})),
     ]}
   })
   await button(page,'刷新').click()
-  const warning=feed.getByRole('status').filter({hasText:'已隐藏'})
+  const warning=feed.getByRole('status').filter({hasText:'部分消息格式暂不支持'})
   await warning.waitFor()
   assert(await feed.evaluate(el=>el.scrollHeight>el.clientHeight))
   await fits(page,warning)
@@ -893,10 +895,11 @@ async function agyInlineCode(page) {
   const reply=feed.locator('.hd-message.assistant')
   async function checkExamples() {
     await reply.getByText(/示例结束。/).waitFor()
+    await reply.getByText(literal,{exact:true}).waitFor()
     assert.deepEqual(await reply.locator('p code').allTextContents(),['<think>',template,pair])
     assert.equal(await reply.locator('th code').textContent(),labels)
     assert.equal((await reply.locator('pre code').innerText()).trimEnd(),block)
-    assert.equal(await reply.locator('think, answer').count(),0,'examples must stay literal text')
+    assert.equal(await reply.locator('think, answer, future-tag, script, analysis').count(),0,'examples must stay literal text')
   }
   await checkExamples()
   await page.evaluate(()=>{qa.historyOverride.messages.at(-1).text+='核对完成。'})

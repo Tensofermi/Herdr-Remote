@@ -84,14 +84,13 @@ class AgyHistoryTests(unittest.TestCase):
         self.question("PRIVATE", error={"message": "PRIVATE"})
         self.question("PRIVATE", tool_calls=[call("run_command")])
         self.question("<USER_REQUEST>PRIVATE</USER_REQUEST>")
-        self.question("<system-reminder>PRIVATE</system-reminder>")
         self.append("USER_INPUT", "PRIVATE", source="USER_EXPLICIT")
         self.append("USER_INPUT", "<USER_REQUEST>PRIVATE</USER_REQUEST>")
         self.append("PLANNER_RESPONSE", "PRIVATE", source="USER_EXPLICIT")
         self.append("PLANNER_RESPONSE", "PRIVATE", status="RUNNING", tool_calls=[call("run_command")])
         self.append("PLANNER_RESPONSE", "PRIVATE", error=True)
-        for tag in ("thinking", "tool_call", "tool_result", "ADDITIONAL_METADATA", "analysis"):
-            self.append("PLANNER_RESPONSE", f"<{tag}>PRIVATE</{tag}>")
+        for kind in ("THINKING", "TOOL_RESULT", "ADDITIONAL_METADATA", "ANALYSIS", "UNKNOWN"):
+            self.append(kind, "PRIVATE")
         self.append("GENERIC", "PRIVATE", status="RUNNING", exit_code=0)
         self.append("GENERIC", "PRIVATE", source="USER_EXPLICIT", exit_code=0)
         for fake in (None, "0", 1.5, False, True, 999999, {"PRIVATE": 1}):
@@ -102,7 +101,7 @@ class AgyHistoryTests(unittest.TestCase):
             self.assertEqual([row["text"] for row in self.read(mode)], ["唯一有效提问"])
 
     def test_only_safe_labels_and_no_raw_calls_or_unknown_fields(self):
-        self.append("PLANNER_RESPONSE", "<thinking>PRIVATE", tool_calls=[
+        self.append("PLANNER_RESPONSE", thinking="PRIVATE", tool_calls=[
             call("mcp_private_server"), call("run_command\nPRIVATE"), call("update_steps"),
             {"args": "PRIVATE"}, "PRIVATE", None,
         ])
@@ -132,35 +131,19 @@ class AgyHistoryTests(unittest.TestCase):
         ])
         self.assertEqual(self.read("after", rows[0]["id"], 1), [rows[1]])
 
-    def test_inline_examples_do_not_exempt_internal_payloads_or_malformed_spans(self):
-        for text in (
-            "<think>PRIVATE</think>",
-            "开头 `<think>`，夹杂 <think>PRIVATE</think>，结尾。",
-            "`<think>` 后面 <THINK>PRIVATE",
-            "<thinking>PRIVATE</thinking>，示例 `<think>`",
-            "`<think>` <analysis>PRIVATE</analysis>",
-            "`<think>PRIVATE</think>`",
-            "`<think>PRIVATE<answer>`",
-            "`<think>隐藏内容<answer>`",
-            "`<think>+<tool_result>`",
-            "`<think>+<answer>` <thinking>PRIVATE</thinking>",
-            "`<think>+<answer>PRIVATE`",
-            "`<think>+<answer>",
-            "`<think>+<answer>` <tool_result>PRIVATE</tool_result>",
-            "`<think>+<answer>` <ADDITIONAL_METADATA>PRIVATE",
-            "`<think>PRIVATE",
-            r"\`<think>`PRIVATE",
-            "``<think>``PRIVATE",
-            "`<think>` <tool_result>PRIVATE</tool_result>",
-            "`<tool_call>`PRIVATE",
-            "`<think>` <ADDITIONAL_METADATA>PRIVATE",
-        ):
+    def test_only_record_structure_decides_visibility(self):
+        examples = [
+            "<think>演示</think>", "说明 <think> 未闭合，仍保留最后一行。",
+            "任意组合 <analysis> / <thinking> / <answer>。",
+            "<tool_result>协议示例</tool_result>", "<system-reminder>提示示例</system-reminder>",
+            "<ADDITIONAL_METADATA>示例", "不完整的代码块\n~~~xml\n<think>示例",
+        ]
+        for text in examples:
             self.question(text)
-            self.append("PLANNER_RESPONSE", text)
-        self.append("PLANNER_RESPONSE", "`<think>` PRIVATE", status="RUNNING")
-        self.append("GENERIC", "`<think>` PRIVATE")
-        self.assertEqual(self.read(), [])
-        self.assertEqual(self.read("outline"), [])
+            self.append("PLANNER_RESPONSE", text, thinking="PRIVATE", metadata={"raw": "PRIVATE"})
+        self.assertEqual([(row["role"], row["text"]) for row in self.read()],
+                         [(role, text) for text in examples for role in ("user", "assistant")])
+        self.assertEqual([row["text"] for row in self.read("outline")], examples)
 
     def test_repeated_tools_and_questions_keep_unique_intra_row_cursors(self):
         self.question("继续")
@@ -193,41 +176,16 @@ class AgyHistoryTests(unittest.TestCase):
         self.assertEqual(self.read(limit=1), rows[-1:])
         self.assertEqual(self.read("after", rows[2]["id"]), rows[-1:])
 
-    def test_ambiguous_content_warns_on_affected_page_only(self):
-        self.question("第一轮")
-        self.append("PLANNER_RESPONSE", tool_calls=[call("read_file")])
-        self.append("PLANNER_RESPONSE", "示例 `<think>模板</think><out>示范</out>` <analysis>PRIVATE")
-        self.question("第二轮")
-        self.append("PLANNER_RESPONSE", "公开答复")
-
-        def window(mode, anchor=None):
-            flags = {"limited": False}
-            items = self.h.agy_history(os.getpid(), SID, 2, flags, mode, anchor)
-            rows = self.h.fit(items, flags, mode, anchor)
-            self.assertNotIn("PRIVATE", json.dumps([rows, flags]))
-            self.assertTrue(all("filtered" not in row for row in rows))
-            return rows, flags.get("warning")
-
-        latest, warning = window("latest")
-        self.assertIsNone(warning)
-        earlier, warning = window("before", latest[0]["id"])
-        self.assertEqual(warning, "agy_filtered")
-        self.assertEqual([r["role"] for r in earlier], ["user", "activity"])
-
-    def test_markdown_is_not_an_escape_for_metadata_or_malformed_envelopes(self):
-        for text in (
-            "```xml\n<think>PRIVATE</think><out>例</out>\n",
-            "~~~xml\n<thinking>PRIVATE\n~~~",
-            "`<think>PRIVATE<analysis>PRIVATE</analysis></think><answer>例</answer>`",
-            "`<think>PRIVATE</analysis><out>例</out>`",
-            "`<think>示例</think><tool_result>PRIVATE</tool_result>`",
-            "`<think>示例</think><ADDITIONAL_METADATA>PRIVATE</ADDITIONAL_METADATA>`",
-            "<thinking>PRIVATE `</thinking>` PRIVATE",
-        ):
-            self.question(text)
-            self.append("PLANNER_RESPONSE", text)
-        self.assertEqual(self.read(), [])
-        self.assertEqual(self.read("outline"), [])
+    def test_unknown_content_shape_warns_without_serializing_payload(self):
+        self.question("检查")
+        self.append("PLANNER_RESPONSE", "保留正文")
+        self.append("PLANNER_RESPONSE", {"text": "PRIVATE"}, tool_calls=[call("read_file")])
+        flags = {"limited": False}
+        items = self.h.agy_history(os.getpid(), SID, 40, flags, "latest", None)
+        rows = self.h.fit(items, flags, "latest", None)
+        self.assertEqual(flags.get("warning"), "history_unsupported")
+        self.assertNotIn("PRIVATE", json.dumps([rows, flags]))
+        self.assertEqual([r["text"] for r in rows], ["检查", "保留正文", "调用 read_file"])
 
     def test_long_mixed_message_is_complete_before_activity(self):
         self.question("完整输出")

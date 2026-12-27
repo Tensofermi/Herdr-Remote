@@ -58,8 +58,6 @@ def _title(s):
     s = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", s)
     s = re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+", " ", s)
     s = " ".join(s.split())
-    if s.startswith(("<", "[Request interrupted", "Caveat: The messages below")):
-        return ""
     return s[:120]
 
 

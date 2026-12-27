@@ -12,8 +12,8 @@ const reasons = {
 export function readWarning(code?: string | null): string {
   if (!code) return '';
   switch (code) {
-    case 'agy_filtered':
-      return 'AGY 有一段内容含无法确认的内部标记，已隐藏。可展开「实时终端输出」核对。';
+    case 'history_unsupported':
+      return '部分消息格式暂不支持，可查看终端核对。';
     case 'workspace_unavailable':
       return '工作目录不可用。请核对服务器设置里的路径、访问权限和符号链接。';
     case 'activity_unverified':

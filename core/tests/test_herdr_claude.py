@@ -80,6 +80,7 @@ class ClaudeHistoryTests(unittest.TestCase):
         self.append("user", "PRIVATE", isMeta=True)
         self.append("user", "PRIVATE", isCompactSummary=True)
         self.append("user", "<local-command-stdout>PRIVATE</local-command-stdout>")
+        self.append("user", "Caveat: The messages below PRIVATE")
         self.append("user", "<task-notification>PRIVATE</task-notification>")
         self.append("user", "PRIVATE", toolUseResult="PRIVATE")
         self.append("user", "PRIVATE", sourceToolAssistantUUID="PRIVATE",
@@ -87,25 +88,27 @@ class ClaudeHistoryTests(unittest.TestCase):
         self.append("assistant", "PRIVATE", isApiErrorMessage=True)
         self.append("assistant", [{"type": "tool_use", "name": "PRIVATE\nraw output", "input": "PRIVATE"},
                                   {"type": "tool_use", "name": "mcp__PRIVATE__run"}])
-        self.append("assistant", "结果<thinking>PRIVATE</thinking>已更新")
+        self.append("assistant", "结果已更新", metadata={"notes": "PRIVATE"})
         self.assertEqual([m["text"] for m in self.read()], [
             "继续", "收到工具结果", "工具执行失败", "正在调用工具", "正在调用 MCP 工具", "结果已更新"])
         self.assertEqual([m["text"] for m in self.read("outline")], ["继续"])
 
-    def test_public_examples_survive_tools_and_private_spans_in_the_same_reply(self):
-        prompt = "请解释 `<think>` 后面的内容。"
-        reply = "示例 `<think>演示</think><answer>蓝</answer>`。"
-        self.append("user", [text("<system-reminder>PRIVATE</system-reminder>"), text(prompt)])
+    def test_visibility_uses_role_and_block_type_not_the_text(self):
+        prompt = "<think> 是什么？"
+        reply = "<system-reminder>示例</system-reminder>\n<thinking>演示</thinking>"
+        tail = "    结论 `<think>`。<think> 后文仍可阅读。\n"
+        self.append("user", [text("<system-reminder>PRIVATE</system-reminder>" + prompt)])
         self.append("assistant", [
-            {"type": "thinking", "thinking": "PRIVATE"},
+            {"type": "thinking", "thinking": "PRIVATE", "text": "PRIVATE"},
             {"type": "tool_use", "name": "Read", "input": "PRIVATE"},
-            text("<thinking>PRIVATE</thinking>" + reply + "<system-reminder>PRIVATE</system-reminder>"),
-            text("结论 `<think>` 后面仍可阅读。<think>PRIVATE"),
+            text(reply),
+            {"type": "redacted_thinking", "data": "PRIVATE", "text": "PRIVATE"},
+            text(tail),
         ])
         rows = self.read()
         self.assertEqual([(m["role"], m["text"]) for m in rows], [
             ("user", prompt), ("activity", "正在调用 Read"), ("assistant", reply),
-            ("assistant", "结论 `<think>` 后面仍可阅读。"),
+            ("assistant", tail),
         ])
         self.assertEqual(self.read("outline"), [{"id": rows[0]["id"], "text": prompt}])
         self.assertEqual(self.read("after", rows[1]["id"], 1), [rows[2]])

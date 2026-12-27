@@ -156,8 +156,6 @@ def fit(items, flags, mode, anchor):
         cost = len(json.dumps(msg, ensure_ascii=False, separators=(",", ":")).encode()) + 1
         if cost > budget:
             return False
-        if item.get("filtered"):
-            flags.setdefault("warning", "agy_filtered")
         budget -= cost
         if left:
             result.appendleft(msg)
@@ -262,7 +260,7 @@ def claude_history(sid, cwd, limit, flags, mode, anchor):
                 continue
             # The file iterator runs backwards. Reverse within a row too, so
             # page() restores the exact sequence even at an intra-row cursor.
-            for i, kind, text in reversed(schema.parts(role, msg.get("content"), row)):
+            for i, kind, text in reversed(schema.parts(role, msg.get("content"), row, flags)):
                 if not text.strip() or (mode == "outline" and kind != "user"):
                     continue
                 position = offset if i == 0 else [offset, i]
@@ -290,6 +288,8 @@ def codex_history(sid, limit, flags, mode, anchor):
                 role, text = "user", text_blocks(msg.get("content"))
             elif kind == "agentMessage":
                 role, text = "assistant", msg.get("text")
+                if not isinstance(text, str):
+                    flags.setdefault("warning", "history_unsupported")
             else:
                 role, text = "activity", schema.activity(kind, msg)
             if isinstance(text, str) and text.strip():
@@ -300,21 +300,6 @@ def codex_history(sid, limit, flags, mode, anchor):
 
 
 def agy_records(path, sid, flags, mode):
-    # Reading backwards, attach a fixed warning to the closest visible record
-    # in the same turn. Only fit() can tell if it makes the requested page.
-    # Do not expose discarded text or manufacture a cursor for a private row.
-    filtered = False
-    for item in _agy_steps(path, sid, flags, mode):
-        if item is None:
-            filtered = True
-            continue
-        if filtered:
-            item["filtered"] = True
-            filtered = False
-        yield item
-
-
-def _agy_steps(path, sid, flags, mode):
     schema = identity["Agy"]
     for offset, line in recent_lines(path, flags, None, require_newline=True):
         if schema.USER_MARKER not in line and (mode == "outline" or
@@ -346,10 +331,13 @@ def _agy_steps(path, sid, flags, mode):
                         yield message(schema.AGENT, sid, [offset, index], "activity",
                                       schema.tool(call["name"]), native)
             text = row.get("content")
-            if schema.public_text(text):
-                yield message(schema.AGENT, sid, offset, "assistant", text, native)
-            elif not calls and isinstance(text, str) and text.strip():
-                yield None
+            # Reasoning and tool arguments have separate fields. Read only
+            # this completed planner step's public string, without rewriting it.
+            if isinstance(text, str):
+                if text.strip():
+                    yield message(schema.AGENT, sid, offset, "assistant", text, native)
+            elif text is not None:
+                flags.setdefault("warning", "history_unsupported")
         elif kind == schema.COMMAND:
             # Generic payloads can contain command output, file data or
             # internal logs. A process exit code is the only public evidence.

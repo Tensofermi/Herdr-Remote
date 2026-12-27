@@ -28,25 +28,17 @@ class Claude:
         return home / cls.ROOT / cls.PROJECTS / str(cwd).replace("/", "-")
 
     @staticmethod
-    def text(value):
-        """Filter protocol wrappers without stripping indentation from visible text."""
+    def prompt(value):
+        """Legacy local commands and reminders use user-role text blocks."""
         if not isinstance(value, str):
             return ""
         if value.lstrip().startswith(("<local-command-", "<command-name>", "<command-message>",
                                      "<command-args>", "<task-notification>", "<teammate-message",
                                      "<bash-input>", "<bash-stdout>", "<bash-stderr>",
-                                     "[Request interrupted")):
+                                     "[Request interrupted", "Caveat: The messages below")):
             return ""
-        if "<" not in value:
-            return value
-        # Match envelopes in the protocol view, but always return original
-        # slices so that Markdown examples, whitespace and anchors survive.
-        parts, start = [], 0
-        for span in re.finditer(r"<(system-reminder|think|thinking|redacted_thinking)(?:\s[^<>]*)?>"
-                                r".*?(?:</\1\s*>|\Z)", protocol_view(value), re.I | re.S):
-            parts.append(value[start:span.start()])
-            start = span.end()
-        return "".join(parts) + value[start:]
+        return re.sub(r"<system-reminder(?:\s[^<>]*)?>.*?(?:</system-reminder\s*>|\Z)",
+                      "", value, flags=re.I | re.S)
 
     @staticmethod
     def result(kind):
@@ -71,15 +63,17 @@ class Claude:
         return "工具执行完成" if block else "收到工具结果"
 
     @classmethod
-    def parts(cls, role, body, row):
+    def parts(cls, role, body, row, flags=None):
         """Return public parts in source order, keyed by original block index."""
         if isinstance(body, str):
             body = [{"type": "text", "text": body}]
         if not isinstance(body, list):
+            if role == "assistant" and flags is not None:
+                flags.setdefault("warning", "history_unsupported")
             body = []
-        blocks = [(i, b) for i, b in enumerate(body) if isinstance(b, dict)]
         result = row.get("toolUseResult")
         if role == "user":
+            blocks = [(i, b) for i, b in enumerate(body) if isinstance(b, dict)]
             # Never mistake tool returns or accompanying text for questions.
             results = [(i, "activity", cls.activity(b, result)) for i, b in blocks
                        if cls.result(b.get("type"))]
@@ -87,14 +81,17 @@ class Claude:
                 return results
             if result is not None or row.get("sourceToolAssistantUUID"):
                 return [(0, "activity", cls.activity({}, result))]
-            texts = [cls.text(b.get("text")) for _, b in blocks if b.get("type") in ("text", "Text")]
+            texts = [cls.prompt(b.get("text")) for _, b in blocks if b.get("type") in ("text", "Text")]
             return [(0, "user", "\n".join(t for t in texts if t))]
 
         parts = []
-        for i, block in blocks:
-            kind = block.get("type")
-            if kind in ("text", "Text"):
-                parts.append((i, "assistant", cls.text(block.get("text"))))
+        # Block type, never words in a text block, determines visibility.
+        for i, block in enumerate(body):
+            kind = block.get("type") if isinstance(block, dict) else None
+            if kind in ("text", "Text") and isinstance(block.get("text"), str):
+                parts.append((i, "assistant", block["text"]))
             elif kind in cls.CALLS or cls.result(kind):
                 parts.append((i, "activity", cls.activity(block, result)))
+            elif kind not in ("thinking", "redacted_thinking", "image", "document") and flags is not None:
+                flags.setdefault("warning", "history_unsupported")
         return parts

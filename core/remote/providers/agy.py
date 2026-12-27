@@ -27,17 +27,6 @@ class Agy:
     USER_MARKER = ('"' + USER[1] + '"').encode()
     PLANNER_MARKER = ('"' + PLANNER[1] + '"').encode()
     REQUEST = re.compile(r"\s*<USER_REQUEST>(.*?)</USER_REQUEST>", re.S)
-    INTERNAL = re.compile(
-        r"</?(?:ADDITIONAL_METADATA|USER_REQUEST|system-reminder|tool_calls?|tool_results?|"
-        r"tool_response|tool_use|redacted_thinking|thinking|think|analysis)(?:\s|/?>)", re.I)
-
-    @classmethod
-    def public_text(cls, text):
-        if not isinstance(text, str) or not text.strip():
-            return False
-        if not cls.INTERNAL.search(text):
-            return True
-        return not cls.INTERNAL.search(protocol_view(text))
 
     @classmethod
     def transcript(cls, root, sid):
@@ -101,9 +90,7 @@ class Agy:
                 or text.count("</USER_REQUEST>") != 1):
             return ""
         request = cls.REQUEST.match(text)
-        if not request or not cls.public_text(request[1]):
-            return ""
-        return request[1].strip()
+        return request[1].strip() if request else ""
 
     @staticmethod
     def tool(name):

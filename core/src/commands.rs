@@ -46,8 +46,6 @@ pub struct HistoryRequest {
 // All remote helpers share this exact identity resolver. Keep namespaces
 // independent and treat request bytes solely as base64-encoded JSON data.
 pub(crate) const IDENTITY: &str = concat!(
-    include_str!("../remote/providers/markup.py"),
-    "\n",
     include_str!("../remote/providers/codex.py"),
     "\n",
     include_str!("../remote/providers/claude.py"),

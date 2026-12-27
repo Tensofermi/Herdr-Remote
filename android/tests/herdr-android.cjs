@@ -1760,7 +1760,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await swipeHistory(page,cdp,feed)
     const reading=await anchor(feed)
     const count=(await read()).history.length
-    await page.evaluate(()=>window.testState.update='新增测试回复')
+    const replyText='新增测试回复 <think>示例</think> 和 <future-tag> 后仍有结论。'
+    await page.evaluate(text=>window.testState.update=text,replyText)
     await tap('刷新')
     await page.waitForFunction(n=>window.testState.history.length>n,count)
     await page.waitForTimeout(250)
@@ -1771,7 +1772,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await assertAnchor(feed,reading)
     ok('return to the same visible message after switching sessions by touch')
     await tap('回到最新');await awaitBottom()
-    await feed.getByText('新增测试回复',{exact:true}).waitFor()
+    await feed.getByText(replyText,{exact:true}).waitFor()
+    assert.equal(await feed.locator('think, future-tag').count(),0)
     const older=role('加载更早')
     await older.scrollIntoViewIfNeeded()
     await page.waitForTimeout(120)
