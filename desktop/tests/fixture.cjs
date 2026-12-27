@@ -128,6 +128,12 @@ module.exports = function install({system,blocked,blank}) {
   let uploadCount = 0
   function handle(cmd,a) {
     const {gen,paneId,terminalId,binding,source,kind} = a
+    if(cmd==='update_check' || cmd==='update_install'){
+      if(state.updateError) throw state.updateError
+      if(cmd==='update_check') return state.release
+      if(!state.release?.available || a.version!==state.release.latest) fail('unexpected update target')
+      return state.installResult
+    }
     if (cmd==='desktop_keys') return {system:[...state.system],public:state.pub}
     if (cmd==='desktop_generate') {
       if (state.pub) fail('existing key overwritten')

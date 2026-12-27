@@ -11,7 +11,7 @@ def load(name):
     path = REMOTE / (name + ".py")
     parts = [path]
     if name == "herdr_identity":
-        parts = [REMOTE / "providers" / (agent + ".py") for agent in ("codex", "claude", "agy")] + parts
+        parts = [REMOTE / "providers" / (agent + ".py") for agent in ("markup", "codex", "claude", "agy")] + parts
     elif name == "herdr_manage":
         parts = [REMOTE / "herdr_aliases.py"] + parts
     source = b"\n".join(part.read_bytes() for part in parts)

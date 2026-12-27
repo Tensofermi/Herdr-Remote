@@ -6,11 +6,17 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.6.5 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.6.5 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.6.5 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.0 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.0 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.0 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
+
+## 应用内更新
+
+首次安装或从没有更新入口的旧版升级，请从 [GitHub Releases](https://github.com/Tensofermi/Herdr-Remote/releases/latest) 下载安装包。之后在「设置」里点「检测更新」，电脑登录页也有这个入口。无须连接 SSH。发现新版后自动下载、校验并打开系统安装程序，按提示确认即可。不会在启动时联网检查，也不会强制结束工作中的应用。
+
+Android 首次可能需要允许此来源安装应用，返回后点「继续安装」。Windows 便携版使用同一个安装程序，原便携文件不会被替换。macOS 更新走系统安装器，目标是「应用程序」文件夹。建议在更新前保存本机草稿。网络、签名、摘要或版本核对失败时停止安装，仍可使用当前版本。
 
 ## 第一次连接
 
@@ -74,7 +80,7 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 长消息按段传输，客户端自动补读相邻分段，合并后再排版。超过当前阅读窗口时，点「加载前段」「加载后续分段」或页边的翻页按钮继续读。提问正文、目录和历史标题会去掉成对的 `<pasted_content>` 包装，服务器原文保持不变。
 
-AGY 在行内代码里提到 `<think>` 等标签时，客户端保留完整的公开回复。如果旧版只显示工具活动，升级后重新连接并打开原会话即可重读已有记录，无需重复发送提问。
+客户端先按助手各自的记录类型选取公开内容。AGY 和 Claude Code 会区分行内代码、围栏代码中的示例与正文中的内部标记。Codex 直接使用公开消息字段。遇到无法判定的 AGY 内容，界面会提示核对实时终端。升级后重新连接并打开原会话即可重读服务器已有记录，无需重复提问。
 
 ### 直接操作 Herdr
 
@@ -144,6 +150,8 @@ npm run test:ui -w android
 ```
 
 ## 打包与升级
+
+正式版在上传之前需要[制作签名更新清单](docs/updates.md)。应用只信任内置的发布验签公钥，与 SSH 登录密钥和 Android 包签名分别管理。
 
 Windows、macOS 和 Android 共用[白底炭黑的电脑、手机与 Agent 图标](desktop/src/mark.svg)。修改这份 SVG 后，在仓库根目录执行 `npm run icons`，同步生成三端图标及 Android 自适应、单色和通知栏资源。
 

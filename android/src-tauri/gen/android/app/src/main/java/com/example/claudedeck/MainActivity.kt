@@ -24,9 +24,13 @@ import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
   companion object {
+    // The native updater may submit a confirmation intent only while resumed.
+    internal var foreground: WeakReference<MainActivity>? = null
+      private set
     private const val EXIT_WINDOW_MS = 2000L
     // A page whose render process dies this often (crash on load) is not recreated again.
     private const val GONE_MAX = 3
@@ -68,6 +72,16 @@ class MainActivity : TauriActivity() {
       manager.registerDefaultNetworkCallback(observer)
       callback = observer
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    foreground = WeakReference(this)
+  }
+
+  override fun onPause() {
+    if (foreground?.get() === this) foreground = null
+    super.onPause()
   }
 
   override fun onDestroy() {

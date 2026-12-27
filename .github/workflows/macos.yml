@@ -48,6 +48,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "DMG=Herdr-Remote-$version-universal.dmg" >> "$GITHUB_ENV"
+          echo "PKG=Herdr-Remote-$version-universal.pkg" >> "$GITHUB_ENV"
           echo "CHECKSUM=Herdr-Remote-$version-mac-SHA256.txt" >> "$GITHUB_ENV"
       - name: Test desktop and build universal app
         run: |
@@ -97,12 +98,20 @@ jobs:
               sys.exit(f"WebView startup failed, exit {result.returncode}")
           print("PASS: WKWebView loaded the bundled application and invoked isolated IPC")
           PY
-          shasum -a 256 "$DMG" | tee "$CHECKSUM"
+      - name: Package the same verified app for macOS Installer
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/package/Herdr Remote.app"
+          pkgbuild --component "$app" --install-location /Applications \
+            --identifier com.tensofermi.herdrromote --version "$VERSION" "$PKG"
+          pkgutil --payload-files "$PKG" | grep -E '^\./Herdr Remote\.app/Contents/Info\.plist$|^Herdr Remote\.app/Contents/Info\.plist$'
+          shasum -a 256 "$DMG" "$PKG" | tee "$CHECKSUM"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: herdr-macos-universal
           path: |
             ${{ env.DMG }}
+            ${{ env.PKG }}
             ${{ env.CHECKSUM }}
           if-no-files-found: error
           retention-days: 14

@@ -217,7 +217,10 @@ pub(crate) fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Arc::new(Sessions::default()))
         .manage(crate::speech::Speech::default())
+        .manage(crate::update::Updates::default())
         .invoke_handler(tauri::generate_handler![
+            crate::update::update_check,
+            crate::update::update_install,
             crate::speech::speech_configured,
             crate::speech::speech_configure,
             crate::speech::speech_audio,

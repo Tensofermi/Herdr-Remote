@@ -85,9 +85,8 @@ def _agy(cwd, issues):
             for r in _rows(log, issues):
                 if (r.get("source"), r.get("type"), r.get("status")) != (*schema.USER, schema.COMPLETE):
                     continue
-                m = schema.REQUEST.match(r.get("content", ""))
-                if m:
-                    prompt = _title(m[1])
+                if not r.get("error") and not r.get("tool_calls"):
+                    prompt = _title(schema.prompt(r.get("content")))
                     if prompt:
                         break
             name = ""
@@ -127,14 +126,15 @@ def _claude(cwd, issues):
                     if any(row.get(k) for k in schema.CATALOG_EXCLUDED):
                         continue
                     msg = row.get("message") or {}
-                    text = msg.get("content")
-                    if isinstance(text, list):
-                        text = " ".join(b.get("text", "") for b in text if b.get("type") == "text")
-                    if msg.get("role") == "user" and _title(text):
+                    if not isinstance(msg, dict) or msg.get("role") != "user":
+                        continue
+                    parts = schema.parts("user", msg.get("content"), row)
+                    title = _title(" ".join(t for _, role, t in parts if role == "user"))
+                    if title:
                         directory = Path(row.get("cwd") or ".")
                         if ".." in directory.parts or not directory.is_relative_to(cwd):
                             break
-                        prompt = _title(text)
+                        prompt = title
             if prompt:
                 yield _item(sid, name or generated or prompt, path.stat().st_mtime)
         except BAD_DATA as error:

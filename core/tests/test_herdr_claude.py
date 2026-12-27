@@ -92,6 +92,24 @@ class ClaudeHistoryTests(unittest.TestCase):
             "继续", "收到工具结果", "工具执行失败", "正在调用工具", "正在调用 MCP 工具", "结果已更新"])
         self.assertEqual([m["text"] for m in self.read("outline")], ["继续"])
 
+    def test_public_examples_survive_tools_and_private_spans_in_the_same_reply(self):
+        prompt = "请解释 `<think>` 后面的内容。"
+        reply = "示例 `<think>演示</think><answer>蓝</answer>`。"
+        self.append("user", [text("<system-reminder>PRIVATE</system-reminder>"), text(prompt)])
+        self.append("assistant", [
+            {"type": "thinking", "thinking": "PRIVATE"},
+            {"type": "tool_use", "name": "Read", "input": "PRIVATE"},
+            text("<thinking>PRIVATE</thinking>" + reply + "<system-reminder>PRIVATE</system-reminder>"),
+            text("结论 `<think>` 后面仍可阅读。<think>PRIVATE"),
+        ])
+        rows = self.read()
+        self.assertEqual([(m["role"], m["text"]) for m in rows], [
+            ("user", prompt), ("activity", "正在调用 Read"), ("assistant", reply),
+            ("assistant", "结论 `<think>` 后面仍可阅读。"),
+        ])
+        self.assertEqual(self.read("outline"), [{"id": rows[0]["id"], "text": prompt}])
+        self.assertEqual(self.read("after", rows[1]["id"], 1), [rows[2]])
+
     def test_project_children_are_valid_but_siblings_and_sidechains_never_are(self):
         self.append("user", "代码在哪", cwd=self.cwd + "/src")
         self.append("assistant", "这里", cwd=self.cwd + "/src/pkg")

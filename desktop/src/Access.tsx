@@ -1,6 +1,6 @@
 import { ServerForm } from '../../ui/direct/ServerForm';
 import { KeyFingerprint } from '../../ui/direct/KeyFingerprint';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowRight, Check, ChevronRight, Copy, KeyRound, Laptop, LoaderCircle, Server, ShieldCheck, X } from 'lucide-react';
 import { copyText } from '../../ui/lib/clipboard';
@@ -37,7 +37,7 @@ function Landscape(){
   </svg>;
 }
 
-export function Access({link,connect,cancel}:{link:Link;connect:(s:Source)=>void;cancel:()=>void}){
+export function Access({link,connect,cancel,updates}:{link:Link;connect:(s:Source)=>void;cancel:()=>void;updates:ReactNode}){
   const [ready,setReady]=useState(false);
   const [keys,setKeys]=useState<Keys>();
   const [source,pick]=useState<Source>('system');
@@ -73,6 +73,7 @@ export function Access({link,connect,cancel}:{link:Link;connect:(s:Source)=>void
         <Brand/>
         <div className="introtext"><h1>继续你的工作</h1><p>连接你的 Herdr，接着手机或终端里的对话。</p></div>
         <Landscape/>
+        {updates}
         <div className="foot"><ShieldCheck size={16}/> SSH 直连 · 设备密钥保存在本机</div>
       </section>
       <section className="auth">

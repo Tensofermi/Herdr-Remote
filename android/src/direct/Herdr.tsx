@@ -17,6 +17,8 @@ import { KeyFingerprint } from '../../../ui/direct/KeyFingerprint';
 import { FontControl, useFontSize } from '../../../ui/direct/FontSize';
 import { Appearance, useAppearance } from '../../../ui/direct/Appearance';
 import { SpeechSettings } from '../../../ui/direct/Speech';
+import { useAppUpdates } from '../../../ui/direct/AppUpdates';
+import { version } from '../../package.json';
 import '@xterm/xterm/css/xterm.css';
 import './herdr.css';
 import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../../ui/direct/Conversations';
@@ -61,6 +63,7 @@ export default function Herdr() {
   const reading = useFontSize('read', 17);
   const sidebar = useFontSize('sidebar', 16);
   const appearance = useAppearance();
+  const updates = useAppUpdates(version,'android');
   const [outlineFor,setOutlineFor] = useState('');
   const [note, setNote] = useState('');
   const timer = useRef(0);
@@ -537,6 +540,7 @@ export default function Herdr() {
         </div>
         {online&&<Diagnostics key={link.gen} gen={link.gen}/>}
         <SpeechSettings/>
+        {updates}
         <details><summary><ShieldCheck/>使用与安全<ChevronRight/></summary>
           <p>首次登录前，请通过服务器管理控制台核对 SSH 主机指纹。</p>
           <p>手机解锁后，能使用本应用的人可直接连接已授权的服务器。手机丢失时，请从可信设备登录服务器，在 <code>~/.ssh/authorized_keys</code> 中删除这台手机的公钥，并终止对应的 SSH 连接。</p>

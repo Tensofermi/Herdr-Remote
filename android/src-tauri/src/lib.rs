@@ -3,6 +3,10 @@ mod device;
 mod ipc;
 #[path = "../../../core/native/speech.rs"]
 mod speech;
+#[path = "../../../core/native/update.rs"]
+mod update;
+#[cfg(target_os = "android")]
+mod update_android;
 // Host-side builds of this mobile crate have no access to the Android Keystore.
 #[cfg(not(target_os = "android"))]
 mod device {
@@ -41,7 +45,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Arc::new(Sessions::default()))
         .manage(speech::Speech::default())
+        .manage(update::Updates::default())
         .invoke_handler(tauri::generate_handler![
+            update::update_check,
+            update::update_install,
             speech::speech_configured,
             speech::speech_configure,
             speech::speech_audio,

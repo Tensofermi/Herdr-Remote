@@ -832,7 +832,15 @@ async function agyInlineCode(page) {
   const feed=page.locator('.hd-feed')
   await feed.getByText('清理数据集 · 第 60 次检查',{exact:true}).waitFor()
   // Synthetic public AGY records as returned by the history adapter.
-  const answer='示例标签是 `<think>`，后面的文字仍然可见。'
+  const pair='<think>示例文字</think><answer>示例结果</answer>'
+  const template='<think>...</think><answer>...</answer>'
+  const block='<think>甲 & 乙</think>\n<answer>2 < 3</answer>'
+  const answer=[
+    '示例标签是 `<think>`，后面的文字仍然可见。',
+    '格式为 `'+template+'`，例如 `'+pair+'`。',
+    '```text\n'+block+'\n```',
+    '示例结束。',
+  ].join('\n\n')
   await page.evaluate(text=>{
     qa.historyOverride={more:false,messages:[
       {id:'a'.repeat(64),role:'user',text:'请检查示例标签'},
@@ -843,11 +851,17 @@ async function agyInlineCode(page) {
   await button(page,'刷新').click()
   await feed.locator('.hd-activity').filter({hasText:'已检查示例文件'}).waitFor()
   const reply=feed.locator('.hd-message.assistant')
-  assert.equal(await reply.locator('code').innerText(),'<think>')
+  async function checkExamples() {
+    await reply.getByText(/示例结束。/).waitFor()
+    assert.deepEqual(await reply.locator('p code').allTextContents(),['<think>',template,pair])
+    assert.equal((await reply.locator('pre code').innerText()).trimEnd(),block)
+    assert.equal(await reply.locator('think, answer').count(),0,'examples must stay literal text')
+  }
+  await checkExamples()
   await page.evaluate(()=>{qa.historyOverride.messages.at(-1).text+='核对完成。'})
   await button(page,'刷新').click()
   await reply.getByText(/核对完成。/).waitFor()
-  assert.equal(await reply.locator('code').innerText(),'<think>')
+  await checkExamples()
   await button(reply,'复制回复').click()
   assert.equal(await page.evaluate(()=>qa.copied),answer+'核对完成。')
 }
@@ -1014,6 +1028,50 @@ async function names(page) {
   assert.equal((await calls(page,'herdr_rename')).length,3,'no blind retry after a failure')
   assert.equal((await calls(page,'herdr_focus')).length,0)
   assert.equal((await calls(page,'herdr_send')).length,0)
+}
+
+async function appUpdates(page) {
+  const current=require('../package.json').version
+  const latest='99.0.1'
+  const click=name=>button(page,name).click()
+  const area=page.getByRole('group',{name:'应用更新'})
+  await area.getByText(current,{exact:true}).waitFor()
+  await area.getByText(/发现新版会自动下载/).waitFor()
+  assert.deepEqual(await calls(page,'update_check'),[])
+  await page.evaluate(current=>{qa.release={current,latest:current,available:false}},current)
+  await hold(page,'update_check')
+  await click('检测更新')
+  await held(page)
+  assert(await button(page,'检测更新').isDisabled())
+  await release(page)
+  await area.getByText('已是最新版本').waitFor()
+  assert.deepEqual(await calls(page,'update_install'),[])
+  assert.deepEqual(await calls(page,'herdr_open'),[])
+  await connect(page)
+  await click('设置')
+  await area.getByText('已是最新版本').waitFor()
+  await page.evaluate(()=>{qa.updateError='暂时无法连接发布服务'})
+  await click('检测更新')
+  await area.getByRole('alert').filter({hasText:'暂时无法连接发布服务'}).waitFor()
+  await page.evaluate(latest=>{
+    qa.updateError=''
+    Object.assign(qa.release,{latest,available:true})
+    qa.installResult='installer'
+  },latest)
+  assert.deepEqual(await calls(page,'update_install'),[])
+  await hold(page,'update_install')
+  await click('检测更新')
+  await held(page)
+  assert.equal(await area.getByRole('alert').count(),0)
+  await click('关闭设置')
+  await click('设置')
+  await area.getByText('正在下载并校验 '+latest+'…').waitFor()
+  await area.scrollIntoViewIfNeeded()
+  await snapshot(page,'updates')
+  assert(await button(page,'检测更新').isDisabled())
+  await release(page)
+  await area.getByText(/请保存草稿并退出 Herdr Remote/).waitFor()
+  assert.deepEqual(await calls(page,'update_install'),[{cmd:'update_install',version:latest}])
 }
 
 async function appearance(page) {
@@ -1258,6 +1316,7 @@ async function main() {
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
       ['appearance',appearance],
+      ['app-updates',appUpdates],
     ]
     const failed=[]
     for (const [name,test] of cases) {

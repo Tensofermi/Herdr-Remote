@@ -1,0 +1,21 @@
+.app-updates { border-bottom:1px solid var(--c-line); overflow-wrap:anywhere; }
+.app-updates .app-version, .app-updates [role=status] {
+  display:flex; align-items:center; gap:8px;
+}
+.app-updates .app-version { min-height:54px; }
+.app-updates .app-version span { color:var(--c-muted); font-variant-numeric:tabular-nums; }
+.app-updates .app-version button { margin-left:auto; color:var(--accent-text); }
+.app-updates .app-policy { font-size:13px; line-height:1.5; margin:-3px 0 13px; color:var(--c-muted); }
+.intro .app-updates { margin-top:auto; border-bottom:none; padding-top:6px; }
+.app-updates [role=status], .app-updates [role=alert] {
+  font-size:14px; line-height:1.5; margin-bottom:12px; color:var(--c-muted);
+}
+.app-updates [role=alert] { color:var(--danger); }
+.app-updates .app-install {
+  width:100%; margin-bottom:14px; min-height:40px; background:var(--accent-fill); color:white;
+}
+.app-updates .app-install:enabled:hover { background:var(--accent-hover); }
+@media (prefers-reduced-motion:no-preference) {
+  .app-updates [role=status] svg { animation:app-check 1s linear infinite; }
+  @keyframes app-check { to { transform:rotate(360deg); } }
+}

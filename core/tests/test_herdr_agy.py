@@ -169,6 +169,56 @@ class AgyHistoryTests(unittest.TestCase):
             self.assertEqual(self.read("after", key, 1), [rows[i + 1]])
             self.assertEqual(self.read("around", key, 1), [rows[i]])
 
+    def test_multiple_examples_after_tools_keep_the_entire_reply(self):
+        self.question("对比两种写法")
+        self.append("PLANNER_RESPONSE", tool_calls=[call("read_file")])
+        self.append("GENERIC", "PRIVATE", exit_code=0)
+        reply = ("开头。`<think>示意</think><answer>蓝</answer>`\r\n"
+                 "两个符号 ``<think>...</think><answer>...</answer>``。\n"
+                 "~~~xml\n<analysis>\n例子\n</analysis>\n<result>示范</result>\n~~~~\n"
+                 "示范 `f('<thinking>示例</thinking>')` 和 `<answer>`。\n结尾。")
+        self.append("PLANNER_RESPONSE", reply, thinking="PRIVATE", analysis="PRIVATE")
+        rows = self.read()
+        self.assertEqual([r["role"] for r in rows], ["user", "activity", "activity", "assistant"])
+        self.assertEqual(rows[-1]["text"], reply)
+        self.assertEqual(self.read("after", rows[2]["id"]), rows[-1:])
+
+    def test_ambiguous_content_warns_on_affected_page_only(self):
+        self.question("第一轮")
+        self.append("PLANNER_RESPONSE", tool_calls=[call("read_file")])
+        self.append("PLANNER_RESPONSE", "示例 `<think>模板</think><out>示范</out>` <analysis>PRIVATE")
+        self.question("第二轮")
+        self.append("PLANNER_RESPONSE", "公开答复")
+
+        def window(mode, anchor=None):
+            flags = {"limited": False}
+            items = self.h.agy_history(os.getpid(), SID, 2, flags, mode, anchor)
+            rows = self.h.fit(items, flags, mode, anchor)
+            self.assertNotIn("PRIVATE", json.dumps([rows, flags]))
+            self.assertTrue(all("filtered" not in row for row in rows))
+            return rows, flags.get("warning")
+
+        latest, warning = window("latest")
+        self.assertIsNone(warning)
+        earlier, warning = window("before", latest[0]["id"])
+        self.assertEqual(warning, "agy_filtered")
+        self.assertEqual([r["role"] for r in earlier], ["user", "activity"])
+
+    def test_markdown_is_not_an_escape_for_metadata_or_malformed_envelopes(self):
+        for text in (
+            "```xml\n<think>PRIVATE</think><out>例</out>\n",
+            "~~~xml\n<thinking>PRIVATE\n~~~",
+            "`<think>PRIVATE<analysis>PRIVATE</analysis></think><answer>例</answer>`",
+            "`<think>PRIVATE</analysis><out>例</out>`",
+            "`<think>示例</think><tool_result>PRIVATE</tool_result>`",
+            "`<think>示例</think><ADDITIONAL_METADATA>PRIVATE</ADDITIONAL_METADATA>`",
+            "<thinking>PRIVATE `</thinking>` PRIVATE",
+        ):
+            self.question(text)
+            self.append("PLANNER_RESPONSE", text)
+        self.assertEqual(self.read(), [])
+        self.assertEqual(self.read("outline"), [])
+
     def test_long_mixed_message_is_complete_before_activity(self):
         self.question("完整输出")
         reply = "    开头\n" + "长答复" * 80000 + "\n    结尾\n"

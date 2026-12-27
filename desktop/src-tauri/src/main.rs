@@ -4,6 +4,8 @@ mod ipc;
 mod keys;
 #[path = "../../../core/native/speech.rs"]
 mod speech;
+#[path = "../../../core/native/update.rs"]
+mod update;
 
 fn main() {
     ipc::run()

@@ -11,6 +11,8 @@ import { useLaunchRecovery } from '../../ui/direct/SessionManager';
 import { FontControl, useFontSize } from '../../ui/direct/FontSize';
 import { Appearance, useAppearance } from '../../ui/direct/Appearance';
 import { SpeechSettings } from '../../ui/direct/Speech';
+import { useAppUpdates } from '../../ui/direct/AppUpdates';
+import { version } from '../package.json';
 import { Access, Brand, systemKey, type Source } from './Access';
 import { Composer } from './Composer';
 import { appendFiles, Media, prepare, PreviewContext, type Draft } from './Media';
@@ -41,6 +43,7 @@ function App(){
   const [drag,dragging]=useState(false);
   const [termSize,font]=useState(()=>localStorage.getItem('herdr.size')?size():15);
   const appearance=useAppearance();
+  const updates=useAppUpdates(version,'desktop');
   const node=useRef<HTMLDivElement>(null);
   const ssh=useRef<Connection>();
   const source=useRef<Source>('system');
@@ -249,7 +252,7 @@ function App(){
     onDragOver={e=>{e.preventDefault();if(canDrop(e)){dragging(true);e.dataTransfer.dropEffect='copy'}}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))dragging(false)}}
     onDrop={e=>{e.preventDefault();dragging(false);if(canDrop(e))attach(Array.from(e.dataTransfer.files))}}>
-    {!online&&<Access link={link} connect={connect} cancel={()=>ssh.current?.stop()}/>}
+    {!online&&<Access link={link} connect={connect} cancel={()=>ssh.current?.stop()} updates={updates}/>}
     {online&&<Sidebar key={gen} agents={agents} settings={()=>setDialog('settings')} select={choose} terminal={directTerminal}
       blocked={blocked} notice={tell} recovery={recovery} rail={{brand:<Brand/>,footer:toolbar,icon:iconFor}}
       onClosed={prefix=>save(d=>Object.fromEntries(Object.entries(d).filter(([k])=>!k.startsWith(prefix+'/'))))}/>}
@@ -289,6 +292,7 @@ function App(){
           <Appearance {...appearance}/>
           {online&&<Diagnostics key={link.gen} gen={link.gen}/>}
           <SpeechSettings/>
+          {updates}
           <h3><Command size={16}/>快捷键</h3>
           <p>搜索会话或目录　{shortcut} + K　　对话目录　{shortcut} + .<br/>新建会话　{shortcut} + Shift + N　　换行　Shift + Enter</p>
           <h3><CircleHelp size={16}/>附件与预览</h3>

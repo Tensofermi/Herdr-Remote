@@ -1818,13 +1818,16 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "herdr-android"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
+ "base64 0.21.7",
  "herdr-core",
  "jni",
  "ndk-context",
  "reqwest 0.12.28",
+ "ring",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
@@ -1834,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "herdr-core"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "base64 0.21.7",
  "getrandom 0.3.4",
@@ -1848,13 +1851,16 @@ dependencies = [
 
 [[package]]
 name = "herdr-romote"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
+ "base64 0.21.7",
  "dirs",
  "herdr-core",
  "reqwest 0.12.28",
+ "ring",
  "russh",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",

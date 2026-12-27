@@ -1,6 +1,6 @@
 [package]
 name = "herdr-android"
-version = "0.6.5"
+version = "0.7.0"
 description = "Herdr Remote for Android"
 edition = "2021"
 publish = false
@@ -13,6 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build.workspace = true
 
 [dependencies]
+base64.workspace = true
+ring.workspace = true
+serde_json.workspace = true
 herdr-core.workspace = true
 serde.workspace = true
 tauri.workspace = true

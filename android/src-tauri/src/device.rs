@@ -12,7 +12,7 @@ const SSH: &str = "com.example.claudedeck.DirectKeyStore";
 const SPEECH: &str = "com.example.claudedeck.SpeechKeyStore";
 const UNAVAILABLE: &str = "无法访问 Android 密钥库，请解锁手机并检查应用数据";
 
-fn with_store<T>(
+pub(super) fn with_store<T>(
     class_name: &str,
     operation: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<T>,
 ) -> Result<T, String> {

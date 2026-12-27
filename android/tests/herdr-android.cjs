@@ -64,6 +64,7 @@ function bridge({photoPath,model,panes,harnesses}) {
     gen:0,copy:false,genCount:0,opens:[],writes:[],uploads:0,closes:[],reads:[],errors:[],
     alive:[],resizes:[],invalidPath:false,hold:false,history:[],focus:[],sends:[],keys:[],
     update:'',holdRead:'',outlineUnavailable:false,settingsOpened:false,
+    updateCalls:[],
     catalog:[], modelLookups:[], launches:[], finishes:[], created:[], renames:[],
     rejectNext:'', deferNext:'', nextBusy:false, nextState:'ready', checks:[], fallback:false,
   }
@@ -140,6 +141,13 @@ function bridge({photoPath,model,panes,harnesses}) {
         }
       }
       switch(cmd) {
+        case 'update_check':
+        case 'update_install':
+          state.updateCalls.push({cmd,...args})
+          if(cmd==='update_check') return state.release
+          if(state.updateError) throw state.updateError
+          if(!state.release?.available || args.version!==state.release.latest) fail('unexpected update target')
+          return reply(cmd,state.installResult)
         case 'plugin:event|listen': { const id=++serial; listeners.set(id,args); return id }
         case 'plugin:event|unlisten': listeners.delete(args.eventId); return
         case 'ssh_keygen':
@@ -1226,6 +1234,44 @@ async function sidebarFont({page,drawer,role,tap,view,ok}) {
   ok('sidebar font 12–22, capped status, reload and narrow controls independent of chat and PTY sizes')
 }
 
+async function appUpdates({page,role,tap,read,view,ok}) {
+  const current=require('../package.json').version
+  const latest='99.0.1'
+  const area=page.getByRole('group',{name:'应用更新'})
+  await page.reload({waitUntil:'domcontentloaded'})
+  await area.getByText(current,{exact:true}).waitFor()
+  await area.getByText(/发现新版会自动下载/).waitFor()
+  assert.deepEqual((await read()).updateCalls,[])
+  await page.evaluate(current=>{testState.release={current,latest:current,available:false}},current)
+  await tap('检测更新')
+  await area.getByText('已是最新版本').waitFor()
+  assert.deepEqual((await read()).updateCalls,[{cmd:'update_check'}])
+  await page.evaluate(latest=>{
+    Object.assign(testState.release,{latest,available:true})
+    testState.installResult='permission'
+    testState.updateError='安装包校验失败'
+  },latest)
+  await tap('检测更新')
+  await area.getByRole('alert').filter({hasText:'安装包校验失败'}).waitFor()
+  assert.deepEqual((await read()).updateCalls,[{cmd:'update_check'},{cmd:'update_check'},{cmd:'update_install',version:latest}])
+  await page.evaluate(()=>{testState.updateError=''})
+  await tap('重试下载并安装')
+  await area.getByText(/允许此来源安装应用/).waitFor()
+  await role('继续安装').scrollIntoViewIfNeeded()
+  await view('updates-permission',320,700)
+  assert.equal(await area.getByRole('alert').count(),0)
+  await page.evaluate(()=>{testState.installResult='installer';testState.deferNext='update_install'})
+  await tap('继续安装')
+  await page.waitForFunction(()=>!!window.releaseReply)
+  assert(await role('检测更新').isDisabled())
+  assert.equal(await role('继续安装').count(),0)
+  await page.evaluate(()=>window.releaseReply())
+  await area.getByText(/请按系统提示确认安装/).waitFor()
+  assert.deepEqual((await read()).updateCalls.slice(2),Array(3).fill({cmd:'update_install',version:latest}))
+  assert.deepEqual((await read()).opens,[])
+  ok('offline one-click update, verification retry and Android permission handoff')
+}
+
 async function appearance({page,drawer,role,tap,select,view,ok}) {
   const viewport=page.viewportSize()
   const keys=['theme','herdr.accent','herdr.hue']
@@ -1906,6 +1952,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await sidebarFont({page,drawer,role,tap,view,ok})
     assert.deepEqual((await read()).errors,[])
     await appearance({page,drawer,role,tap,select,view,ok})
+    assert.deepEqual((await read()).errors,[])
+    await appUpdates({page,role,tap,read,view,ok})
     assert.deepEqual((await read()).errors,[]);assert.deepEqual(external,[]);assert.deepEqual(failures,[]);assert.deepEqual(errors,[])
   } catch(e){
     errors.push(e.message)

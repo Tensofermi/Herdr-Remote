@@ -37,8 +37,16 @@ class Claude:
                                      "<bash-input>", "<bash-stdout>", "<bash-stderr>",
                                      "[Request interrupted")):
             return ""
-        return re.sub(r"<(system-reminder|think|thinking|redacted_thinking)(?:\s[^<>]*)?>"
-                      r".*?(?:</\1\s*>|\Z)", "", value, flags=re.I | re.S)
+        if "<" not in value:
+            return value
+        # Match envelopes in the protocol view, but always return original
+        # slices so that Markdown examples, whitespace and anchors survive.
+        parts, start = [], 0
+        for span in re.finditer(r"<(system-reminder|think|thinking|redacted_thinking)(?:\s[^<>]*)?>"
+                                r".*?(?:</\1\s*>|\Z)", protocol_view(value), re.I | re.S):
+            parts.append(value[start:span.start()])
+            start = span.end()
+        return "".join(parts) + value[start:]
 
     @staticmethod
     def result(kind):

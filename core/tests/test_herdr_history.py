@@ -289,6 +289,25 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([r["role"] for r in rows].count("activity"), 4)
         self.assertEqual(self.request("outline")["prompts"], [dict(id=rows[0]["id"],text="请检查")])
 
+    def test_public_tag_examples_round_trip_across_sources_and_page_boundaries(self):
+        prompt = "如何解释 `<think>` 和 `<think>示意</think><answer>甲</answer>`？"
+        example = "<think>仅作示例</think><answer>乙</answer>"
+        start = "前言\n\n"
+        # Split inside a tag. Classify public text before transport fragmentation.
+        reply = (start + "字" * (self.h.MAX_TEXT - len(start) - 3) + "`" + example + "`\n\n"
+                 + "```xml\n" + example + "\n```\n\n结尾保留。")
+        for agent in ("codex", "claude", "agy"):
+            with self.subTest(agent=agent):
+                self.agent = agent
+                self.append(True, prompt)
+                self.append(False, reply, thinking="PRIVATE")
+                rows = self.request()["messages"]
+                self.assertEqual([r["role"] for r in rows], ["user", "assistant", "assistant"])
+                self.assertEqual(rows[0]["text"], prompt)
+                self.assertEqual(rows[1]["text"] + rows[2]["text"], reply)
+                self.assertEqual(self.request("outline")["prompts"], [{"id": rows[0]["id"], "text": prompt}])
+                self.assertEqual(self.request("after", rows[1]["id"], limit=1)["messages"], rows[2:])
+
     def test_reverse_reader_crosses_fixed_block_boundaries_and_skips_partial_tail(self):
         size = 128 * 1024
         for length in (size-1, size, size+1, size*4):
