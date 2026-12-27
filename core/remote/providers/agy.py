@@ -30,6 +30,18 @@ class Agy:
     INTERNAL = re.compile(
         r"</?(?:ADDITIONAL_METADATA|USER_REQUEST|system-reminder|tool_calls?|tool_results?|"
         r"tool_response|tool_use|redacted_thinking|thinking|think|analysis)(?:\s|/?>)", re.I)
+    # A technical answer can name a tag as a Markdown code literal.
+    # Exempt only a single bare tag, never a payload or an entire code span.
+    LITERAL = re.compile(r"(?<![\\`])`</?(?:think|thinking|analysis)>`(?!`)", re.I)
+
+    @classmethod
+    def public_text(cls, text):
+        if not isinstance(text, str) or not text.strip():
+            return False
+        if not cls.INTERNAL.search(text):
+            return True
+        # Inspect a masked copy, preserving the exact original for rendering.
+        return not cls.INTERNAL.search(cls.LITERAL.sub(" ", text))
 
     @classmethod
     def transcript(cls, root, sid):
@@ -93,7 +105,7 @@ class Agy:
                 or text.count("</USER_REQUEST>") != 1):
             return ""
         request = cls.REQUEST.match(text)
-        if not request or cls.INTERNAL.search(request[1]):
+        if not request or not cls.public_text(request[1]):
             return ""
         return request[1].strip()
 

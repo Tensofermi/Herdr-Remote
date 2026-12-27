@@ -11,7 +11,7 @@ declare global {
       previousPublicKey?(): string;
       copyPublicKey(): boolean;
       appSettings(): void;
-      chatBars?(active:boolean): void;
+      chatBars?(darkBackground:boolean): void;
       voice(request?: string): void;
       pickImages(request?: string): void;
     };

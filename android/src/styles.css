@@ -11,42 +11,52 @@
   --color-faint: var(--c-faint);
   --color-line: var(--c-line);
   --color-hover: var(--c-hover);
-  --color-accent: #d97757;
+  --color-accent: var(--accent-text);
   --color-accent-soft: var(--c-accent-soft);
-  --color-danger: #c4554d;
-  --color-ok: #5f8a4f;
+  --color-danger: var(--danger);
+  --color-ok: var(--c-ok);
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
 }
 
 :root {
-  --c-bg: #faf9f5;
-  --c-side: #f3f1ea;
+  --c-bg: #ffffff;
+  --c-side: #f5f6f7;
   --c-panel: #ffffff;
-  --c-ink: #1f1e1c;
-  --c-muted: #6f6d66;
-  --c-faint: #a3a19a;
-  --c-line: #e6e3d9;
-  --c-hover: #ebe8de;
-  --c-accent-soft: #f6e3da;
-  --c-code: #f1eee6;
+  --c-ink: #1c2126;
+  --c-muted: #58606a;
+  --c-faint: #626b75;
+  --c-line: #dce0e4;
+  --c-hover: #e9edf0;
+  --c-code: #f4f6f8;
+  --c-control: #f4f6f8;
+  --c-ok: #168266;
+  --c-wait: #a45d07;
+  --c-done: #346ac0;
+  --danger: #ad302b;
+  --scrim: #10162059;
+  --c-accent-soft: var(--accent-soft);
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --c-bg: #262624;
-    --c-side: #1f1e1d;
-    --c-panel: #30302e;
-    --c-ink: #f2f0e8;
-    --c-muted: #b0aea5;
-    --c-faint: #7c7a73;
-    --c-line: #3b3a37;
-    --c-hover: #34332f;
-    --c-accent-soft: #4a3229;
-    --c-code: #1f1e1d;
-    color-scheme: dark;
-  }
+/* The application resolves system mode and manual overrides to one scheme. */
+:root[data-scheme="dark"] {
+  --c-bg: #0b0c0e;
+  --c-side: #1c1d20;
+  --c-panel: #232428;
+  --c-ink: #f4f5f6;
+  --c-muted: #bdc2ca;
+  --c-faint: #a5abb4;
+  --c-line: #393d43;
+  --c-hover: #303338;
+  --c-code: #17191c;
+  --c-control: #25272b;
+  --c-ok: #66d4b1;
+  --c-wait: #ffc577;
+  --c-done: #8cbcff;
+  --danger: #ffada6;
+  --scrim: #000a;
+  color-scheme: dark;
 }
 
 html, body, #root { height: 100%; }
@@ -72,4 +82,4 @@ body {
 .mobile-root { padding-top: var(--safe-top); padding-bottom: max(var(--safe-bottom), var(--kb-overlap, 0px)); }
 
 /* Native checkboxes left in dialogs and forms: theme colour and a steady size. */
-input[type="checkbox"] { accent-color: var(--color-accent); width: 15px; height: 15px; flex-shrink: 0; }
+input[type="checkbox"] { accent-color: var(--accent-fill); width: 15px; height: 15px; flex-shrink: 0; }

@@ -5,7 +5,7 @@
 .hd-diagnostics summary svg:last-child { margin-left:auto }
 .hd-diagnostics[open] summary svg:last-child { transform:rotate(90deg) }
 .hd-diagnostics .hd-check-run { margin:12px 0; gap:14px }
-.hd-diagnostics .hd-check-run button { min-height:42px; padding:0 15px; border-radius:11px; background:var(--tint,var(--pine)); color:var(--green,#fff); font-weight:600 }
+.hd-diagnostics .hd-check-run button { min-height:42px; padding:0 15px; border-radius:11px; background:var(--accent-soft); color:var(--accent-text); font-weight:600 }
 .hd-check-run span,.hd-diagnostics li>div span { font-size:13px; color:var(--c-muted) }
 .hd-diagnostics li { padding:12px 0; border-top:1px solid var(--c-line); overflow-wrap:anywhere; list-style:none }
 .hd-diagnostics li>div { justify-content:space-between }
@@ -18,7 +18,7 @@
 .hd-diagnostics li code { user-select:text; font-size:12px; color:var(--c-muted) }
 .hd-diagnostics li p { margin:4px 0; font-size:13px; line-height:1.55 }
 .hd-diagnostics .hd-check-links { flex-wrap:wrap; gap:0 10px }
-.hd-check-links button { display:inline-flex; align-items:center; gap:4px; padding:0; min-height:40px; font-size:13px; font-weight:550; color:inherit; background:none }
+.hd-check-links button { display:inline-flex; align-items:center; gap:4px; padding:0; min-height:40px; font-size:13px; font-weight:550; color:var(--accent-text); background:none }
 .hd-check-links button[aria-expanded=true] svg { transform:rotate(90deg) }
 .hd-check-guidance { border-left:2px solid var(--c-line); padding-left:10px; margin:0 0 4px }
 .hd-check-guidance b { margin-right:4px }

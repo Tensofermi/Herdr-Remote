@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.6.4 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.6.4 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.6.4 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.6.5 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.6.5 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.6.5 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -48,6 +48,10 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 在「设置 → 侧栏字号」中用 − 和 + 调节会话名称大小（12–22），点数字恢复默认值。辅助文字随名称缩放，阅读和终端字号保持独立。
 
+### 外观与主题色
+
+在设置中选择跟随系统、浅色或深色，再单独调整「主题色」。可以选绿色、蓝色、紫色、玫红、琥珀或石墨，也可以点最右侧的彩色按钮，拖动色相滑块。按钮、链接和选中的会话会即时变色。偏好只保存在当前设备。原始终端保留深色背景和终端配色，状态与警告仍用各自的提示色。
+
 ### 跨设备共享会话名称
 
 在侧栏点会话右侧的「…」，填写「共享名称」并点「保存共享名称」。也可以先点「使用本机备注」，检查内容后再保存。**能登录同一服务器账号的人都能看到共享名称。** 本机备注和置顶仍留在当前设备，升级不会自动上传旧备注。
@@ -69,6 +73,8 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 助手把公开说明、工具活动和最终答案写入历史后，三端都会按原顺序显示。工作中每次读取结束后约 1.3 秒再查一次。上翻时保留阅读位置，出现「有新进展」时点它回到末尾。若历史还没更新，展开「实时终端输出」可以只读查看当前面板最近 40 行。预览在屏幕内约每 1.5 秒更新，收起后停止，不会改变共享焦点。
 
 长消息按段传输，客户端自动补读相邻分段，合并后再排版。超过当前阅读窗口时，点「加载前段」「加载后续分段」或页边的翻页按钮继续读。提问正文、目录和历史标题会去掉成对的 `<pasted_content>` 包装，服务器原文保持不变。
+
+AGY 在行内代码里提到 `<think>` 等标签时，客户端保留完整的公开回复。如果旧版只显示工具活动，升级后重新连接并打开原会话即可重读已有记录，无需重复发送提问。
 
 ### 直接操作 Herdr
 

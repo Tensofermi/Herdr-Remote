@@ -1226,6 +1226,67 @@ async function sidebarFont({page,drawer,role,tap,view,ok}) {
   ok('sidebar font 12–22, capped status, reload and narrow controls independent of chat and PTY sizes')
 }
 
+async function appearance({page,drawer,role,tap,select,view,ok}) {
+  const viewport=page.viewportSize()
+  const keys=['theme','herdr.accent','herdr.hue']
+  const saved=await page.evaluate(keys=>keys.map(k=>[k,localStorage.getItem(k)]),keys)
+  const check=(mode,scheme,accent)=>page.locator(
+    'html[data-theme="'+mode+'"][data-scheme="'+scheme+'"][data-accent="'+accent+'"]'
+  ).waitFor({state:'attached'})
+  const color=(locator,key)=>locator.evaluate((el,key)=>getComputedStyle(el)[key],key)
+  const palette=name=>role('主题色 · '+name)
+  try {
+    await page.evaluate(keys=>keys.forEach(k=>localStorage.removeItem(k)),keys)
+    await page.emulateMedia({colorScheme:'light'})
+    await page.reload({waitUntil:'domcontentloaded'})
+    await check('auto','light','green')
+    assert.equal(await role('系统').getAttribute('aria-pressed'),'true')
+    assert.equal(await palette('绿色').getAttribute('aria-pressed'),'true')
+    const original=await color(role('系统'),'color')
+    await tap('主题色 · 蓝色')
+    await check('auto','light','blue')
+    assert.equal(await palette('蓝色').getAttribute('aria-pressed'),'true')
+    assert.equal(await palette('绿色').getAttribute('aria-pressed'),'false')
+    const blue=await color(palette('蓝色').locator('span'),'backgroundColor')
+    assert.notEqual(blue,original)
+    assert.equal(await color(role('系统'),'color'),blue)
+    await page.emulateMedia({colorScheme:'dark'})
+    await check('auto','dark','blue')
+    await tap('浅色')
+    await check('light','light','blue')
+    await page.waitForFunction(()=>localStorage.theme==='light' && localStorage['herdr.accent']==='blue')
+    await page.reload({waitUntil:'domcontentloaded'})
+    await check('light','light','blue')
+    await page.locator('.appearance').evaluate(el=>el.scrollIntoView({block:'center'}))
+    await view('appearance-settings')
+    await tap('连接默认会话')
+    await drawer.waitFor()
+    await view('appearance-light-drawer')
+    const lightDrawer=await color(drawer,'backgroundColor')
+    await select(codex)
+    await view('appearance-light-chat')
+    const lightText=await color(page.locator('.hd-chat'),'color')
+    await tap('连接设置')
+    await tap('深色')
+    await tap('主题色 · 紫色')
+    await check('dark','dark','violet')
+    await tap('返回终端')
+    await view('appearance-dark-chat')
+    assert.notEqual(await color(page.locator('.hd-chat'),'color'),lightText)
+    await tap('打开会话列表')
+    await drawer.waitFor()
+    await view('appearance-dark-drawer')
+    assert.notEqual(await color(drawer,'backgroundColor'),lightDrawer)
+    ok('mobile system and explicit schemes, accent applies offline and survives reload, drawer and chat repaint')
+  } finally {
+    await page.evaluate(saved=>{
+      for(const [k,v] of saved)if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)
+    },saved)
+    await page.emulateMedia({colorScheme:null})
+    await page.setViewportSize(viewport)
+  }
+}
+
 async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok}) {
   await page.reload({waitUntil:'domcontentloaded'})
   const panel=page.getByRole('dialog',{name:'对话目录',exact:true})
@@ -1843,6 +1904,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
     assert.deepEqual((await read()).errors,[])
     await sidebarFont({page,drawer,role,tap,view,ok})
+    assert.deepEqual((await read()).errors,[])
+    await appearance({page,drawer,role,tap,select,view,ok})
     assert.deepEqual((await read()).errors,[]);assert.deepEqual(external,[]);assert.deepEqual(failures,[]);assert.deepEqual(errors,[])
   } catch(e){
     errors.push(e.message)

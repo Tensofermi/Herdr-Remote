@@ -28,10 +28,10 @@
 .hd-speech-form button, .hd-speech-question button {
   padding:0 11px; background:var(--c-hover); border-radius:18px; font-size:14px;
 }
-.hd-speech-form button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor }
+.hd-speech-form button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-text); box-shadow:inset 0 0 0 1px currentColor }
 .hd-speech-question { flex-basis:100%; margin-left:7px }
 .hd-speech-question p { width:100% }
-.hd-speech-question button:first-of-type { background:var(--c-ink); color:var(--c-bg) }
+.hd-speech-question button:first-of-type { background:var(--accent-fill); color:white }
 .hd-transport {
   flex:0 1 400px; max-width:100%; min-width:0; box-sizing:border-box;
   padding:10px 12px; border-radius:17px; background:var(--c-panel); color:var(--c-ink);
@@ -43,17 +43,21 @@
 .hd-play-info { font-size:12px; line-height:18px; color:var(--c-muted) }
 .hd-transport input[type=range] {
   display:block; width:100%; margin:0; height:30px; padding:0; cursor:pointer;
-  accent-color:var(--c-ink); touch-action:pan-y;
+  accent-color:var(--accent-text); touch-action:pan-y;
 }
 .hd-transport .hd-play-row button, .hd-transport select {
   position:relative; width:40px; min-height:40px; display:inline-flex; align-items:center;
   justify-content:center; padding:0; color:inherit; background:transparent; border:0; border-radius:24px;
 }
 .hd-play-row small { position:absolute; font:600 9px/1 system-ui; top:calc(50% - 4px) }
-.hd-transport .hd-play-row .hd-play-main { background:var(--c-ink); color:var(--c-bg) }
+.hd-transport .hd-play-row .hd-play-main { background:var(--accent-fill); color:white }
 .hd-transport select {
   width:auto; min-width:58px; font:500 14px/1.3 system-ui; cursor:pointer;
 }
 .hd-transport option { color:var(--c-ink); background:var(--c-panel) }
-.hd-transport :focus-visible { outline:2px solid currentColor; outline-offset:2px }
+.hd-transport :focus-visible { outline:2px solid var(--accent-text); outline-offset:2px }
+@media(hover:hover) {
+  .hd-transport .hd-play-row .hd-play-main:enabled:hover,
+  .hd-speech-question button:first-of-type:enabled:hover { background:var(--accent-hover); }
+}
 .hd-transport .hd-speech-question { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 0 }

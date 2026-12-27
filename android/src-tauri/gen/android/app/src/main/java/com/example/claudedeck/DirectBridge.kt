@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -74,7 +73,7 @@ internal class DirectBridge(private val activity: MainActivity) {
           publicKey: () => bridge().publicKey(key),
           copyPublicKey: () => bridge().copyPublicKey(key),
           appSettings: () => bridge().appSettings(key),
-          chatBars: active => bridge().chatBars(key, active),
+          chatBars: dark => bridge().chatBars(key, dark),
           voice: (request = '') => bridge().voice(key, request),
           pickImages: (request = '') => bridge().pickImages(key, request)
         }) });
@@ -130,11 +129,11 @@ internal class DirectBridge(private val activity: MainActivity) {
   }
 
   @JavascriptInterface
-  fun chatBars(auth: String?, active: Boolean) {
+  fun chatBars(auth: String?, darkBackground: Boolean) {
     if (auth != token) return
     activity.runOnUiThread {
-      val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-      val darkIcons = !active && mode != Configuration.UI_MODE_NIGHT_YES
+      if (view == null || activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+      val darkIcons = !darkBackground
       val window = activity.window
       WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = darkIcons

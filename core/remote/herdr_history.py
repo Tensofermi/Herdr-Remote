@@ -329,7 +329,7 @@ def agy_records(path, sid, flags, mode):
                         yield message(schema.AGENT, sid, [offset, index], "activity",
                                       schema.tool(call["name"]), native)
             text = row.get("content")
-            if isinstance(text, str) and text.strip() and not schema.INTERNAL.search(text):
+            if schema.public_text(text):
                 yield message(schema.AGENT, sid, offset, "assistant", text, native)
         elif kind == schema.COMMAND:
             # Generic payloads can contain command output, file data or

@@ -9,6 +9,7 @@ import { serverLabel } from '../../ui/direct/profiles';
 import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
 import { useLaunchRecovery } from '../../ui/direct/SessionManager';
 import { FontControl, useFontSize } from '../../ui/direct/FontSize';
+import { Appearance, useAppearance } from '../../ui/direct/Appearance';
 import { SpeechSettings } from '../../ui/direct/Speech';
 import { Access, Brand, systemKey, type Source } from './Access';
 import { Composer } from './Composer';
@@ -39,7 +40,7 @@ function App(){
   const [posted,sent]=useState(0);
   const [drag,dragging]=useState(false);
   const [termSize,font]=useState(()=>localStorage.getItem('herdr.size')?size():15);
-  const [theme,setTheme]=useState(()=>localStorage.getItem('theme')||'auto');
+  const appearance=useAppearance();
   const node=useRef<HTMLDivElement>(null);
   const ssh=useRef<Connection>();
   const source=useRef<Source>('system');
@@ -75,10 +76,6 @@ function App(){
     window.addEventListener('herdr-notice',notice);
     return ()=>{window.removeEventListener('herdr-notice',notice);clearTimeout(timer.current);c.destroy()};
   },[tell]);
-  useEffect(()=>{
-    document.documentElement.dataset.theme=theme;
-    localStorage.setItem('theme',theme);
-  },[theme]);
   useEffect(()=>{
     if(!ssh.current)return;
     ssh.current.term.options.fontSize=termSize;
@@ -289,8 +286,7 @@ function App(){
             {[-1,0,1].map(i=><button key={i} aria-label={i?i>0?'放大终端':'缩小终端':'恢复终端字号'} disabled={termSize+i<9||termSize+i>22}
               onClick={()=>{const n=i?termSize+i:15;localStorage.setItem('herdr.size',String(n));font(n)}}>{i?i>0?<Plus size={17}/>:<Minus size={17}/>:termSize}</button>)}
           </div></div>
-          <div className="hd-setting">外观<div className="hd-row">{['auto','light','dark'].map((value,i)=>
-            <button key={value} aria-pressed={theme===value} onClick={()=>setTheme(value)}>{['系统','浅色','深色'][i]}</button>)}</div></div>
+          <Appearance {...appearance}/>
           {online&&<Diagnostics key={link.gen} gen={link.gen}/>}
           <SpeechSettings/>
           <h3><Command size={16}/>快捷键</h3>

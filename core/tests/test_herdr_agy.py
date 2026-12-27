@@ -113,6 +113,47 @@ class AgyHistoryTests(unittest.TestCase):
             "调用 MCP 工具", "调用工具", "调用 update_steps", "命令执行失败（退出码 -9）"])
         self.assertEqual(self.read("outline"), [])
 
+    def test_inline_tag_examples_keep_complete_questions_answers_and_outline(self):
+        first = "如何在文档中显示 `<think>`？"
+        answer = "前言。\n\n示例一是 `<think>`。\n\n示例二也是 `<think>`。\n\n结尾。"
+        second = "请比较 `<think>` 和 `<think>` 的写法。"
+        short = "两处都是 `<think>`。"
+        self.question(first)
+        self.append("PLANNER_RESPONSE", answer, tool_calls=[call("read_file")], analysis="PRIVATE")
+        self.question(second)
+        self.append("PLANNER_RESPONSE", short, metadata={"notes": "PRIVATE"})
+        rows = self.read()
+        self.assertEqual([(r["role"], r["text"]) for r in rows], [
+            ("user", first), ("assistant", answer), ("activity", "调用 read_file"),
+            ("user", second), ("assistant", short),
+        ])
+        self.assertEqual(self.read("outline"), [
+            {"id": rows[0]["id"], "text": first}, {"id": rows[3]["id"], "text": second},
+        ])
+        self.assertEqual(self.read("after", rows[0]["id"], 1), [rows[1]])
+
+    def test_inline_examples_do_not_exempt_internal_payloads_or_malformed_spans(self):
+        for text in (
+            "<think>PRIVATE</think>",
+            "开头 `<think>`，夹杂 <think>PRIVATE</think>，结尾。",
+            "`<think>` 后面 <THINK>PRIVATE",
+            "<thinking>PRIVATE</thinking>，示例 `<think>`",
+            "`<think>` <analysis>PRIVATE</analysis>",
+            "`<think>PRIVATE</think>`",
+            "`<think>PRIVATE",
+            r"\`<think>`PRIVATE",
+            "``<think>``PRIVATE",
+            "`<think>` <tool_result>PRIVATE</tool_result>",
+            "`<tool_call>`PRIVATE",
+            "`<think>` <ADDITIONAL_METADATA>PRIVATE",
+        ):
+            self.question(text)
+            self.append("PLANNER_RESPONSE", text)
+        self.append("PLANNER_RESPONSE", "`<think>` PRIVATE", status="RUNNING")
+        self.append("GENERIC", "`<think>` PRIVATE")
+        self.assertEqual(self.read(), [])
+        self.assertEqual(self.read("outline"), [])
+
     def test_repeated_tools_and_questions_keep_unique_intra_row_cursors(self):
         self.question("继续")
         self.append("PLANNER_RESPONSE", "检查一下", tool_calls=[call("read_file")] * 3)

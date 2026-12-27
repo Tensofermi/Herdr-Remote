@@ -8,16 +8,16 @@
 .srv input,.srv select { font:inherit; font-size:15px; color:inherit; background:transparent; min-width:0; width:100%; padding:10px; border:1px solid var(--srv-line); border-radius:10px; text-overflow:ellipsis }
 .srv select { background:var(--surface,var(--c-panel)) }
 .srv button { width:auto; background:transparent; border-radius:9px; font:inherit; font-size:14px; padding:6px 10px; min-height:36px; border:1px solid transparent; color:inherit; cursor:pointer }
-.srv button.srv-cta { background:var(--tint,var(--pine)); color:var(--green,white); font-weight:600; justify-content:center; padding-inline:15px }
+.srv button.srv-cta { background:var(--accent-soft); color:var(--accent-text); font-weight:600; justify-content:center; padding-inline:15px }
 .srv button:disabled { opacity:.45; cursor:default }
 .srv button:enabled:hover { border-color:currentColor }
-.srv :focus-visible { outline:2px solid currentColor; outline-offset:1px }
+.srv :focus-visible { outline:2px solid var(--accent-text); outline-offset:1px }
 .srv details { border:none; padding:0; margin:0 }
 .srv details summary { display:flex; gap:6px; cursor:pointer; padding:6px 0; align-items:center; min-height:32px }
 .srv summary::after { content:'⌄'; margin-left:auto }
 .srv details[open] summary::after { transform:rotate(180deg) }
 .srv code { font-size:12px; display:block; white-space:normal; overflow-wrap:anywhere; user-select:text; line-height:1.65 }
-.srv [role=alert] { color:var(--danger,#ff9087) }
+.srv [role=alert] { color:var(--danger) }
 .hd-setup .srv { background:var(--c-panel); color:var(--c-ink); border:1px solid var(--c-line); padding:14px 16px; border-radius:18px; margin-bottom:16px }
 .hd-setup .srv button { min-height:44px }
 .hd-setup .srv input { font-size:16px }

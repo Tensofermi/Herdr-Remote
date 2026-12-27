@@ -9,7 +9,7 @@
 .prose-chat h1 { font-size: 1.3em; }
 .prose-chat h2 { font-size: 1.15em; }
 .prose-chat h3 { font-size: 1.02em; }
-.prose-chat a { color: #2f6fb3; text-decoration: none; }
+.prose-chat a { color: var(--accent-text, #2f6fb3); text-decoration: none; }
 .prose-chat a:hover { text-decoration: underline; }
 .prose-chat code { font-family: var(--font-mono); font-size: 0.86em; background: var(--c-hover); padding: 0.1em 0.35em; border-radius: 4px; }
 .prose-chat pre { background: var(--c-panel); border: 1px solid var(--c-line); border-radius: 8px; padding: 0.8em 1em; overflow-x: auto; margin: 0.6em 0; }
@@ -47,9 +47,18 @@
 .prose-chat .math-close > .katex, .prose-chat .math-close > .katex > .katex-html { white-space: nowrap; }
 .prose-chat .math-head { white-space: normal; }
 
-/* highlight.js, muted palette that works on both themes */
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #b4552d; }
-.hljs-string, .hljs-attr { color: #5f8a4f; }
+/* Keep code tokens distinct from the user's accent, even in dark mode. */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #994423; }
+.hljs-string, .hljs-attr { color: #396d30; }
 .hljs-number, .hljs-literal { color: #2f6fb3; }
 .hljs-comment { color: var(--c-faint); font-style: italic; }
-.hljs-title, .hljs-section { color: #8a5cb8; }
+.hljs-title, .hljs-section { color: #74469f; }
+[data-scheme=dark] :is(.hljs-keyword,.hljs-selector-tag,.hljs-built_in) { color: #ffa481; }
+[data-scheme=dark] :is(.hljs-string,.hljs-attr) { color: #a5d698; }
+[data-scheme=dark] :is(.hljs-number,.hljs-literal) { color: #94c5ff; }
+[data-scheme=dark] :is(.hljs-title,.hljs-section) { color: #d4acff; }
+[data-scheme=dark] .prose-chat .md-alert { --alert: #94c5ff; }
+[data-scheme=dark] .prose-chat .md-alert-tip { --alert: #91d6a2; }
+[data-scheme=dark] .prose-chat .md-alert-important { --alert: #d4acff; }
+[data-scheme=dark] .prose-chat .md-alert-warning { --alert: #ffce86; }
+[data-scheme=dark] .prose-chat .md-alert-caution { --alert: #ff9f96; }

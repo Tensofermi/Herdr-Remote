@@ -15,6 +15,7 @@ import { useLaunchRecovery } from '../../../ui/direct/SessionManager';
 import { Reader } from './Reader';
 import { KeyFingerprint } from '../../../ui/direct/KeyFingerprint';
 import { FontControl, useFontSize } from '../../../ui/direct/FontSize';
+import { Appearance, useAppearance } from '../../../ui/direct/Appearance';
 import { SpeechSettings } from '../../../ui/direct/Speech';
 import '@xterm/xterm/css/xterm.css';
 import './herdr.css';
@@ -59,13 +60,11 @@ export default function Herdr() {
   const [font, setFont] = useState(size);
   const reading = useFontSize('read', 17);
   const sidebar = useFontSize('sidebar', 16);
+  const appearance = useAppearance();
   const [outlineFor,setOutlineFor] = useState('');
   const [note, setNote] = useState('');
   const timer = useRef(0);
   const online = link.state === 'online';
-  useEffect(()=>{
-    native?.chatBars?.(online && !settings && !reader);
-  },[online, settings, reader]);
   const connecting = link.state === 'opening' || link.state === 'retry';
   const liveGen=online ? link.gen : 0;
   const agents = useAgents(liveGen,()=>!!ssh.current?.isCurrent(liveGen));
@@ -74,6 +73,10 @@ export default function Herdr() {
   const [bound, setTerminal] = useState(false);
   const direct=agents.direct;
   const terminal=bound||direct;
+  const darkTerminal=terminal && online && !settings && !reader;
+  useEffect(()=>{
+    native?.chatBars?.(darkTerminal || appearance.scheme==='dark');
+  },[darkTerminal,appearance.scheme]);
   const commandLine = !terminal && shellReady(pane);
   const [extra, setExtra] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -385,7 +388,7 @@ export default function Herdr() {
     endMedia();setDrafts({});agents.setDrawer(true);ssh.current?.stop();
   }
 
-  return <main className={'hd-root mobile-root' + (online && !settings && !reader ? ' hd-dark' : '')}
+  return <main className={'hd-root mobile-root' + (darkTerminal ? ' hd-terminal-bars' : '')}
     style={{'--hd-math-zoom':Math.max(1,reading.value/17),'--side-size':sidebar.value+'px'} as CSSProperties}>
     <div className={'hd-session' + (terminal?'':' hd-chat') + (!online?' hd-hidden':'')} aria-hidden={!online||reader||settings}
       onTouchStart={e=>{
@@ -524,6 +527,7 @@ export default function Herdr() {
           <p>锁屏时无法读取密钥，解锁并返回应用后可继续重连。小米 15 如果锁屏后断开，请在系统「电池」中找到 Herdr Remote，选择「无限制」。这会增加耗电。</p>
           <button className="hd-copy" onClick={() => native?.appSettings()}>打开应用详情<ChevronRight size={15}/></button>
         </div>}
+        <Appearance {...appearance}/>
         <FontControl {...reading}/>
         <FontControl {...sidebar}/>
         <div className="hd-setting hd-row">终端字号<div className="hd-row hd-push">

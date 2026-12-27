@@ -826,6 +826,32 @@ async function timeline(page) {
   for(const cmd of ['herdr_focus','herdr_key','herdr_write','herdr_send']) assert.equal((await calls(page,cmd)).length,0)
 }
 
+async function agyInlineCode(page) {
+  await connect(page)
+  await pane(page,2).click()
+  const feed=page.locator('.hd-feed')
+  await feed.getByText('清理数据集 · 第 60 次检查',{exact:true}).waitFor()
+  // Synthetic public AGY records as returned by the history adapter.
+  const answer='示例标签是 `<think>`，后面的文字仍然可见。'
+  await page.evaluate(text=>{
+    qa.historyOverride={more:false,messages:[
+      {id:'a'.repeat(64),role:'user',text:'请检查示例标签'},
+      {id:'b'.repeat(64),role:'activity',text:'已检查示例文件'},
+      {id:'c'.repeat(64),role:'assistant',text},
+    ]}
+  },answer)
+  await button(page,'刷新').click()
+  await feed.locator('.hd-activity').filter({hasText:'已检查示例文件'}).waitFor()
+  const reply=feed.locator('.hd-message.assistant')
+  assert.equal(await reply.locator('code').innerText(),'<think>')
+  await page.evaluate(()=>{qa.historyOverride.messages.at(-1).text+='核对完成。'})
+  await button(page,'刷新').click()
+  await reply.getByText(/核对完成。/).waitFor()
+  assert.equal(await reply.locator('code').innerText(),'<think>')
+  await button(reply,'复制回复').click()
+  assert.equal(await page.evaluate(()=>qa.copied),answer+'核对完成。')
+}
+
 async function busyTurn(page) {
   await page.evaluate(()=>{
     claudeLog.append('user','逐项核对 49 个文件')
@@ -988,6 +1014,65 @@ async function names(page) {
   assert.equal((await calls(page,'herdr_rename')).length,3,'no blind retry after a failure')
   assert.equal((await calls(page,'herdr_focus')).length,0)
   assert.equal((await calls(page,'herdr_send')).length,0)
+}
+
+async function appearance(page) {
+  const click=name=>button(page,name).click()
+  const check=(mode,scheme,accent)=>page.locator(
+    'html[data-theme="'+mode+'"][data-scheme="'+scheme+'"][data-accent="'+accent+'"]'
+  ).waitFor({state:'attached'})
+  const background=selector=>page.locator(selector).evaluate(async el=>{
+    await Promise.all(el.getAnimations().map(a=>a.finished))
+    return getComputedStyle(el).backgroundColor
+  })
+  const active=()=>background('[data-pane-id][aria-current=true]')
+  await page.emulateMedia({colorScheme:'light'})
+  await connect(page)
+  await check('auto','light','green')
+  const rail=await background('.rail'), green=await active()
+  await click('设置')
+  assert.equal(await button(page,'系统').getAttribute('aria-pressed'),'true')
+  assert.equal(await button(page,'主题色 · 绿色').getAttribute('aria-pressed'),'true')
+  await click('主题色 · 紫色')
+  await check('auto','light','violet')
+  assert.equal(await button(page,'主题色 · 绿色').getAttribute('aria-pressed'),'false')
+  assert.equal(await button(page,'主题色 · 紫色').getAttribute('aria-pressed'),'true')
+  const violet=await active()
+  assert.notEqual(violet,green)
+  assert.equal(await background('.rail'),rail)
+  assert.equal(await background('.hd-drawer .hs-actions button:first-child'),
+    await background('.appearance-palette [aria-pressed=true] span'))
+  await snapshot(page,'appearance-settings')
+  await page.emulateMedia({colorScheme:'dark'})
+  await check('auto','dark','violet')
+  assert.notEqual(await background('.rail'),rail)
+  assert.notEqual(await active(),violet)
+  await click('浅色')
+  await check('light','light','violet')
+  assert.equal(await background('.rail'),rail)
+  await click('深色')
+  await page.emulateMedia({colorScheme:'light'})
+  await check('dark','dark','violet')
+  await click('主题色 · 自定义')
+  const hue=page.getByRole('slider',{name:'色相'})
+  await hue.press('Home')
+  const red=await active()
+  await hue.press('End')
+  await hue.press('PageDown')
+  const value=await hue.inputValue()
+  assert.notEqual(await active(),red)
+  await page.waitForFunction(h=>localStorage.theme==='dark' &&
+    localStorage['herdr.accent']==='custom' && localStorage['herdr.hue']===h,value)
+  await snapshot(page,'appearance-custom')
+  await page.reload()
+  await connect(page)
+  await check('dark','dark','custom')
+  await click('设置')
+  assert.equal(await hue.inputValue(),value)
+  await click('系统')
+  await click('主题色 · 绿色')
+  await check('auto','light','green')
+  assert.equal(await active(),green)
 }
 
 async function sidebarSize(page) {
@@ -1169,9 +1254,10 @@ async function main() {
       ['servers',servers],['diagnostics',diagnostics],['reading',reading],['device',device],['routing',routing],['sessions',sessions],
       ['attachments',attachments],['switch',p=>interrupted(p,false)],['disconnect',p=>interrupted(p,true)],
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
-      ['agent-status',agentStatus],['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
+      ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
+      ['appearance',appearance],
     ]
     const failed=[]
     for (const [name,test] of cases) {
