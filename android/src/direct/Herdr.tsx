@@ -14,7 +14,7 @@ import { serverLabel } from '../../../ui/direct/profiles';
 import { useLaunchRecovery } from '../../../ui/direct/SessionManager';
 import { Reader } from './Reader';
 import { KeyFingerprint } from '../../../ui/direct/KeyFingerprint';
-import { ReadSize, useReadSize } from '../../../ui/direct/Outline';
+import { FontControl, useFontSize } from '../../../ui/direct/FontSize';
 import { SpeechSettings } from '../../../ui/direct/Speech';
 import '@xterm/xterm/css/xterm.css';
 import './herdr.css';
@@ -57,7 +57,8 @@ export default function Herdr() {
   const [reader, setReader] = useState(false);
   const [background, setBackground] = useState(keep);
   const [font, setFont] = useState(size);
-  const reading = useReadSize();
+  const reading = useFontSize('read', 17);
+  const sidebar = useFontSize('sidebar', 16);
   const [outlineFor,setOutlineFor] = useState('');
   const [note, setNote] = useState('');
   const timer = useRef(0);
@@ -385,7 +386,7 @@ export default function Herdr() {
   }
 
   return <main className={'hd-root mobile-root' + (online && !settings && !reader ? ' hd-dark' : '')}
-    style={{'--hd-math-zoom':Math.max(1,reading.value/17)} as CSSProperties}>
+    style={{'--hd-math-zoom':Math.max(1,reading.value/17),'--side-size':sidebar.value+'px'} as CSSProperties}>
     <div className={'hd-session' + (terminal?'':' hd-chat') + (!online?' hd-hidden':'')} aria-hidden={!online||reader||settings}
       onTouchStart={e=>{
         const t=e.touches[0];
@@ -523,7 +524,8 @@ export default function Herdr() {
           <p>锁屏时无法读取密钥，解锁并返回应用后可继续重连。小米 15 如果锁屏后断开，请在系统「电池」中找到 Herdr Remote，选择「无限制」。这会增加耗电。</p>
           <button className="hd-copy" onClick={() => native?.appSettings()}>打开应用详情<ChevronRight size={15}/></button>
         </div>}
-        <ReadSize {...reading}/>
+        <FontControl {...reading}/>
+        <FontControl {...sidebar}/>
         <div className="hd-setting hd-row">终端字号<div className="hd-row hd-push">
           {[-1, 0, 1].map(i => i ? <button aria-label={i < 0 ? '缩小' : '放大'} key={i} disabled={font + i < 9 || font + i > 22} onClick={() => {
             localStorage.setItem('herdr.size', String(font + i)); setFont(font + i);

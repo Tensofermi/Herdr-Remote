@@ -5,7 +5,8 @@ import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTermi
 import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
 import { serverLabel } from './profiles';
-import { SessionNames, panelKey, localNote, pinned } from './SessionNames';
+import { SessionNames, panelKey, localNote } from './SessionNames';
+import { useSessionOrder } from './SessionOrder';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
 import type { History as Result, Message as Turn, PaneList } from './wire.generated';
 import { activity, activityText, annotate, invalidate, working as isWorking, type Pane } from './agentStatus';
@@ -14,7 +15,8 @@ import {
   samePage, sameTurn, type Mode,
 } from './historyPages';
 import { readable } from './content';
-import { Outline, type useReadSize } from './Outline';
+import { Outline } from './Outline';
+import type { SizeProps } from './FontSize';
 import { LiveOutput } from './LiveOutput';
 import { SpeechButton } from './Speech';
 import { stopSpeech } from './speechPlayer';
@@ -259,8 +261,9 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
       if(a.isCurrent()) {setClosing(false);confirmClose(false);edit(undefined);void a.refresh();}
     }
   }
-  const matches = a.list.filter(p => [name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((p,r)=>Number(pinned(r))-Number(pinned(p)));
+  const query = q.trim().toLowerCase();
+  const order = useSessionOrder(a.list, !!(query || launch || editing || blocked), a.isCurrent, notice);
+  const matches = order.rows.filter(({p}) => !query || [name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(query));
   const launcher=launch&&<div className="hd-overlay">
     <SessionManager gen={a.gen} panes={a.list} current={a.current} history={launch==='history'}
       refresh={a.refresh} select={p=>{const ok=select(p);if(ok&&rail)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
@@ -268,7 +271,7 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
   if(launcher&&!rail)return launcher;
   return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():a.setDrawer(false)}>
     <aside className="hd-drawer" role={rail?'navigation':'dialog'} aria-label="会话列表" aria-modal={rail?undefined:true} onClick={e => e.stopPropagation()}
-      onTouchStart={e => { start.current=e.touches[0].clientX; }}
+      onTouchStart={e => { start.current=(e.target as Element).closest('.hd-grip') ? 0 : e.touches[0].clientX; }}
       onTouchEnd={e => { if (!editing && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
       <div className="hd-row">{rail?.brand||<strong>Herdr Remote</strong>}
         <button aria-label="刷新列表" className="hd-push" onClick={() => a.refresh()}><RefreshCw size={19} className={a.loading?'hd-spin':''}/></button>
@@ -281,17 +284,22 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
       </div>
       <LaunchStatus recovery={recovery}/>
       <h2>当前终端 <span>{matches.length}</span></h2>
-      <div className="hd-list">
+      <div className="hd-list" onClickCapture={order.ignoreDragClick}>
         {a.error && <p role="alert">{a.error}</p>}
         {!matches.length && !a.error && <p>{a.loading ? '正在获取会话…' : '没有匹配的会话'}</p>}
-        {matches.map(p => <div className="hd-option" key={identity(p)}>
-          <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
-            {rail?.icon(p)}
-          <span className="hd-name">{pinned(p)&&<Pin size={14}/>}{label(p)}</span>
-          <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
-          </button>
-          <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
-        </div>)}
+        {matches.map(({p,pin,index}) => {
+          const title = label(p);
+          const {grip,start} = order.controls(index,title);
+          return <div className="hd-option" key={identity(p)} onPointerDown={start}>
+            {grip}
+            <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
+              {rail?.icon(p)}
+              <span className="hd-name" title={title}>{pin&&<Pin size={14}/>}{title}</span>
+              <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
+            </button>
+            <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
+          </div>;
+        })}
       </div>
       <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
         disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
@@ -363,7 +371,7 @@ const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:
 
 export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,closeOutline,font,media,previewing}:{
   gen:number;pane:Pane;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
-  outline:boolean;closeOutline:()=>void;font:ReturnType<typeof useReadSize>;previewing:boolean;
+  outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
   media?:Media;
 }) {
   const el=useRef<HTMLDivElement>(null);

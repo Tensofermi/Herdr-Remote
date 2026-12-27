@@ -1,34 +1,9 @@
 import { readWarning } from './readWarnings';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowDownToLine, Minus, Plus, Search, X } from 'lucide-react';
+import { ArrowDownToLine, Search, X } from 'lucide-react';
+import { FontControl, type SizeProps } from './FontSize';
 import type { Outline as IndexData, Prompt } from './wire.generated';
-
-type SizeProps = { value:number; change:(size:number)=>void };
-const first = 12, last = 26, standard = 17;
-export function useReadSize(): SizeProps {
-  const [value, set] = useState(()=>{
-    const stored=Number(localStorage.getItem('herdr.readSize'));
-    return Number.isInteger(stored) && stored>=first && stored<=last ? stored : standard;
-  });
-  function change(size:number) {
-    localStorage.setItem('herdr.readSize',String(size));
-    set(size);
-  }
-  return {value, change};
-}
-
-export function ReadSize({value, change}:SizeProps) {
-  return <div className="hd-setting hd-row hd-size-control">
-    <span>阅读字号</span>
-    <div className="hd-row hd-push">
-      <button aria-label="减小阅读字号" disabled={value<=first} onClick={()=>change(value-1)}><Minus size={18}/></button>
-      <button className="hd-size-value" aria-label="恢复默认阅读字号" title="恢复默认字号"
-        onClick={()=>change(standard)} style={{fontSize:value}}>{value}</button>
-      <button aria-label="增大阅读字号" disabled={value>=last} onClick={()=>change(value+1)}><Plus size={18}/></button>
-    </div>
-  </div>;
-}
 
 type Props = {
   source: {gen:number; paneId:string; terminalId:string; binding:string|null}|null;
@@ -124,7 +99,7 @@ export function Outline({source,active,visible,font,close,jump,latest}:Props) {
           <span className="hd-index-prompt">{pending===id?'正在定位…':excerpt(text,filter)}</span>
         </button>)}
       </div>
-      <ReadSize {...font}/>
+      <FontControl {...font}/>
     </aside>
   </div>;
 }

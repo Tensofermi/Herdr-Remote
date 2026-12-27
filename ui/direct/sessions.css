@@ -1,5 +1,33 @@
+.hd-drawer {
+  --side-meta:clamp(11px,calc(var(--side-size) - 4px),16px);
+  --side-tool:clamp(12px,calc(var(--side-size) - 1px),17px);
+}
+.hd-drawer .hd-name { font-size:var(--side-size); }
+.hd-drawer .hd-meta { flex-wrap:wrap; row-gap:0; font-size:var(--side-meta); }
+.hd-drawer .hd-meta .hd-push { white-space:nowrap; }
+.hd-drawer .hd-search input { font-size:min(var(--side-size),20px); }
+.hd-drawer .hd-direct, .hd-drawer .hd-device { font-size:var(--side-tool); }
+.hd-drawer .hd-direct small, .hd-drawer .serverbar small { font-size:var(--side-meta); }
+.hd-list .hd-option .hd-grip {
+  position:absolute; left:0; top:0; bottom:0; width:26px; margin:0; padding:0;
+  justify-content:center; align-items:center; touch-action:none; cursor:grab;
+  color:var(--muted,#b7b7bc); opacity:.68; -webkit-touch-callout:none;
+}
+.hd-list .hd-grip svg { pointer-events:none; }
+.hd-list .hd-option .hd-grip:disabled { visibility:hidden; }
+.hd-list .hd-grip:is(:hover,:focus-visible) { opacity:1; color:var(--green,#fff); }
+.hd-list.hd-sorting { overflow-anchor:none; user-select:none; -webkit-user-select:none; }
+.hd-list.hd-sorting .hd-option.hd-lifted {
+  z-index:2; border-radius:12px; background:var(--surface,#303033);
+  box-shadow:0 4px 14px #0003, inset 0 0 0 1px var(--green,#aaa);
+  outline:1px solid var(--green,#aaa); outline-offset:-1px;
+}
+.hd-list.hd-sorting .hd-lifted button { cursor:grabbing; }
+@media(prefers-reduced-motion:no-preference){
+  .hd-list.hd-sorting .hd-option:not(.hd-lifted) { transition:transform .14s ease-out; }
+}
 .hd-drawer .hs-actions { display:flex; gap:8px; margin:0 4px 20px; }
-.hd-drawer .hs-actions button { flex:1; border-radius:24px; background:#303033; color:white; padding:0 6px; font-size:15px; min-height:45px; }
+.hd-drawer .hs-actions button { flex:1; border-radius:24px; background:#303033; color:white; padding:0 6px; font-size:var(--side-tool); min-height:45px; }
 .hd-drawer .hs-actions button:first-child { background:#f5f5f5; color:#131313; }
 .hd-drawer .hs-status {
   margin:-7px 4px 12px; padding:10px 12px; flex:none; max-height:30vh; overflow:auto;

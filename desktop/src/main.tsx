@@ -8,7 +8,7 @@ import { Connection, idle, size } from '../../ui/direct/connection';
 import { serverLabel } from '../../ui/direct/profiles';
 import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
 import { useLaunchRecovery } from '../../ui/direct/SessionManager';
-import { ReadSize, useReadSize } from '../../ui/direct/Outline';
+import { FontControl, useFontSize } from '../../ui/direct/FontSize';
 import { SpeechSettings } from '../../ui/direct/Speech';
 import { Access, Brand, systemKey, type Source } from './Access';
 import { Composer } from './Composer';
@@ -45,7 +45,8 @@ function App(){
   const source=useRef<Source>('system');
   const lock=useRef<Lock>();
   const timer=useRef(0);
-  const reading=useReadSize();
+  const reading=useFontSize('read',17);
+  const sidebar=useFontSize('sidebar',14);
   const online=link.state==='online';
   const gen=online?link.gen:0;
   const agents=useAgents(gen,()=>!!ssh.current?.isCurrent(gen));
@@ -247,7 +248,7 @@ function App(){
     <button aria-label="设置" title="设置" disabled={blocked} onClick={()=>setDialog('settings')}><Settings2 size={18}/></button>
     <button aria-label="断开连接" title="断开连接" disabled={blocked} onClick={disconnect}><Power size={17}/></button>
   </div>;
-  return <div className="desktop" style={{'--hd-math-zoom':Math.max(1,reading.value/17)} as CSSProperties}
+  return <div className="desktop" style={{'--hd-math-zoom':Math.max(1,reading.value/17),'--side-size':sidebar.value+'px'} as CSSProperties}
     onDragOver={e=>{e.preventDefault();if(canDrop(e)){dragging(true);e.dataTransfer.dropEffect='copy'}}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))dragging(false)}}
     onDrop={e=>{e.preventDefault();dragging(false);if(canDrop(e))attach(Array.from(e.dataTransfer.files))}}>
@@ -282,7 +283,8 @@ function App(){
           <p>这台电脑上未发送的草稿和附件将清空。服务器上正在运行的会话会保留。</p>
           <div className="actions"><button onClick={()=>setDialog(null)}>取消</button><button className="danger" onClick={stop}>确认断开</button></div>
         </>:<>
-          <ReadSize {...reading}/>
+          <FontControl {...reading}/>
+          <FontControl {...sidebar}/>
           <div className="hd-setting">终端字号<div className="hd-row">
             {[-1,0,1].map(i=><button key={i} aria-label={i?i>0?'放大终端':'缩小终端':'恢复终端字号'} disabled={termSize+i<9||termSize+i>22}
               onClick={()=>{const n=i?termSize+i:15;localStorage.setItem('herdr.size',String(n));font(n)}}>{i?i>0?<Plus size={17}/>:<Minus size={17}/>:termSize}</button>)}

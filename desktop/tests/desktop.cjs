@@ -990,6 +990,156 @@ async function names(page) {
   assert.equal((await calls(page,'herdr_send')).length,0)
 }
 
+async function sidebarSize(page) {
+  await page.setViewportSize({width:900,height:610})
+  await page.evaluate(()=>{codexPane.sharedName='项目阶段总结与后续实验的长期跟踪记录'})
+  await connect(page)
+  const click=name=>button(page,name).click()
+  const px=locator=>locator.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+  const title=()=>px(pane(page,1).locator('.hd-name'))
+  const meta=()=>px(pane(page,1).locator('.hd-meta'))
+  const reading=()=>px(page.locator('.hd-feed .hd-message.user').last())
+  const terminal=()=>button(page,'恢复终端字号').innerText()
+  const originalMeta=await meta(), originalRead=await reading()
+  assert.equal(await title(),14)
+  await click('设置')
+  const originalTerm=await terminal()
+  for(let i=0;i<2;i++)await click('减小侧栏字号')
+  assert.equal(await title(),12)
+  assert(await button(page,'减小侧栏字号').isDisabled())
+  await click('恢复默认侧栏字号')
+  assert.equal(await title(),14)
+  for(let i=0;i<8;i++)await click('增大侧栏字号')
+  assert(await button(page,'增大侧栏字号').isDisabled())
+  assert.equal(await title(),22)
+  assert.equal(await meta(),16)
+  assert(originalMeta<await meta())
+  assert.equal(await reading(),originalRead)
+  assert.equal(await terminal(),originalTerm)
+  await click('增大阅读字号')
+  await click('放大终端')
+  assert.equal(await title(),22)
+  await click('关闭设置')
+  assert.equal(await reading(),originalRead+1)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('herdr.sidebarSize')),'22')
+  const handle=page.locator('.hd-option').filter({has:pane(page,1)}).locator('.hd-grip')
+  const manage=button(page,'管理会话 w4:p1')
+  for(const control of [handle,manage,button(page,'新建会话'),button(page,'历史会话'),button(page,'设置')])
+    await fits(page,control)
+  assert(await page.locator('.hd-list').evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await snapshot(page,'sidebar-size-large')
+  await manage.click()
+  await click('取消')
+  await handle.press('ArrowDown')
+  assert.equal(await page.locator('.hd-list [data-pane-id]').nth(1).getAttribute('data-pane-id'),'w4:p1')
+  await page.waitForFunction(()=>document.activeElement?.classList.contains('hd-grip'))
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await page.locator('.hd-list [data-pane-id]').nth(2).getAttribute('data-pane-id'),'w4:p1')
+  await page.reload()
+  await connect(page)
+  assert.equal(await title(),22)
+  await click('设置')
+  await click('恢复默认侧栏字号')
+  assert.equal(await title(),14)
+  assert.equal(await meta(),originalMeta)
+  assert.equal(await reading(),originalRead+1)
+  assert.equal(Number(await terminal()),Number(originalTerm)+1)
+}
+
+async function sessionOrder(page) {
+  await connect(page)
+  const grip=n=>page.locator('.hd-option').filter({has:pane(page,n)}).locator('button.hd-grip')
+  async function order(...ids) {
+    const actual=await page.locator('.hd-list button[data-pane-id]').evaluateAll(rows=>rows.map(r=>r.dataset.paneId))
+    assert.deepEqual(actual,ids.map(n=>'w4:p'+n))
+    assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
+  }
+  async function drag(source,n,cancel=false) {
+    const from=await source.boundingBox(), to=await pane(page,n).boundingBox()
+    const x=from.x+from.width/2
+    await page.mouse.move(x,from.y+from.height/2)
+    await page.mouse.down()
+    await page.mouse.move(x,to.y+to.height/2,{steps:8})
+    if(cancel)await page.keyboard.press('Escape')
+    await page.mouse.up()
+  }
+  async function pin(n) {
+    await button(page,'管理会话 w4:p'+n).click()
+    await page.getByLabel('置顶会话').check()
+    await button(page,'保存').click()
+  }
+  await draft(page).fill('排序时保留当前草稿')
+  // Panes 2 and 3 have identical titles. Dragging a row must not select it.
+  await drag(pane(page,3),1)
+  await order(3,1,2,4)
+  await drag(grip(2),3,true)
+  await order(3,1,2,4)
+  await drag(grip(2),3)
+  await order(2,3,1,4)
+  await pin(2)
+  await pin(4)
+  await order(2,4,3,1)
+  // Crossing the pin boundary stops at the first ordinary position.
+  await drag(grip(1),2)
+  await order(2,4,1,3)
+  await drag(grip(4),2)
+  await order(4,2,1,3)
+  await grip(3).press('ArrowUp')
+  await order(4,2,3,1)
+  await grip(3).press('ArrowUp')
+  await order(4,2,3,1)
+  const search=page.getByLabel('搜索会话')
+  await search.fill('清理数据集')
+  assert(await grip(2).isDisabled())
+  await search.fill('')
+  await page.evaluate(()=>{codexPane.sharedName='新名称';codexPane.nameRevision=1})
+  await button(page,'刷新列表').click()
+  await pane(page,1).getByText('新名称').waitFor()
+  await order(4,2,3,1)
+  assert.equal(await draft(page).inputValue(),'排序时保留当前草稿')
+  for(const cmd of ['herdr_focus','herdr_send','herdr_rename'])assert.equal((await calls(page,cmd)).length,0)
+  await page.reload()
+  await connect(page)
+  await order(4,2,3,1)
+  for(const n of [1,2,4]){
+    await button(page,'管理会话 w4:p'+n).click()
+    assert.equal(await page.getByLabel('置顶会话').isChecked(),n!==1)
+    await button(page,'取消').click()
+  }
+  const extra=Array.from({length:10},(_,i)=>i+5)
+  await page.evaluate(ids=>{
+    for(const n of ids)qa.panes.push({...codexPane,pane_id:'w4:p'+n,terminal_id:'extra'+n,focused:false})
+  },extra)
+  await button(page,'刷新列表').click()
+  await pane(page,14).waitFor()
+  await order(4,2,3,1,...extra)
+  const list=await page.locator('.hd-list').boundingBox()
+  const source=await grip(3).boundingBox()
+  const x=source.x+source.width/2
+  await page.mouse.move(x,source.y+source.height/2)
+  await page.mouse.down()
+  await page.mouse.move(x,list.y+list.height-3,{steps:5})
+  await page.waitForFunction(()=>{
+    const el=document.querySelector('.hd-list')
+    return el.scrollTop>0 && el.scrollTop+el.clientHeight>=el.scrollHeight-20
+  })
+  await page.mouse.up()
+  await order(4,2,1,...extra,3)
+  // A periodic refresh can remove a pane under the pointer. Never apply
+  // the old index to its replacement or switch away from the active chat.
+  await page.locator('.hd-list').evaluate(el=>{el.scrollTop=0})
+  const source2=await grip(5).boundingBox()
+  await page.mouse.move(x,source2.y+source2.height/2)
+  await page.mouse.down()
+  await page.mouse.move(x,source2.y+source2.height*1.5)
+  await page.locator('.hd-lifted').waitFor()
+  await page.evaluate(()=>{qa.panes.splice(4,1);document.querySelector('[aria-label="刷新列表"]').click()})
+  await pane(page,5).waitFor({state:'detached'})
+  await page.mouse.up()
+  await order(4,2,1,...extra.slice(1),3)
+  assert.equal(await page.locator('.hd-sorting,.hd-lifted').count(),0)
+}
+
 async function reconnect(page) {
   await page.clock.install()
   await connect(page)
@@ -1021,7 +1171,7 @@ async function main() {
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
       ['agent-status',agentStatus],['timeline',timeline],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
-      ['reconnect',reconnect],['names',names],
+      ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
     ]
     const failed=[]
     for (const [name,test] of cases) {

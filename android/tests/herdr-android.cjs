@@ -1108,6 +1108,124 @@ async function shells({page,drawer,feed,role,tap,show,select,input,read,shot,vie
   ok('mobile-launched agent leaves a usable, closable shell without inheriting old text or photos')
 }
 
+async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
+  const viewport=page.viewportSize()
+  const prefs=await page.evaluate(()=>{
+    const saved={}
+    for(const key of Object.keys(localStorage))if(/^herdr\.(pin|order)\./.test(key)){
+      saved[key]=localStorage[key]
+      localStorage.removeItem(key)
+    }
+    return saved
+  })
+  const rows=drawer.locator('button[data-pane-id]')
+  const list=drawer.locator('.hd-list')
+  const order=()=>rows.evaluateAll(nodes=>nodes.map(el=>el.dataset.paneId))
+  const connect=async()=>{
+    await page.reload({waitUntil:'domcontentloaded'})
+    await tap('连接默认会话')
+    await rows.nth(4).waitFor()
+    await drawer.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
+  }
+  const drag=async(from,to,end='touchEnd')=>{
+    const grips=list.locator('button.hd-grip')
+    const a=await grips.nth(from).boundingBox(), b=await grips.nth(to).boundingBox()
+    const x=a.x+a.width/2, y=a.y+a.height/2
+    for(let i=0;i<=8;i++){
+      await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
+        touchPoints:[{x,y:y+(b.y+b.height/2-y)*i/8}]})
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:end,touchPoints:[]})
+    assert(await drawer.isVisible())
+    assert.equal(await list.locator('[aria-current=true]').getAttribute('data-pane-id'),codex.pane_id)
+  }
+  try {
+    await page.setViewportSize({width:390,height:844})
+    await connect()
+    for(const p of [agy2,claude]){
+      await tap('管理会话 '+p.pane_id)
+      await drawer.getByLabel('置顶会话').check()
+      await tap('保存')
+    }
+    const initial=[agy2,claude,codex,agy1,agy3].map(p=>p.pane_id)
+    assert.deepEqual(await order(),initial)
+    await drag(1,0,'touchCancel')
+    assert.deepEqual(await order(),initial)
+    await drag(1,0)
+    assert.deepEqual(await order(),[claude,agy2,codex,agy1,agy3].map(p=>p.pane_id))
+    await drag(4,0)
+    const expected=[claude,agy2,agy3,codex,agy1].map(p=>p.pane_id)
+    assert.deepEqual(await order(),expected,'drag must stop at the pinned boundary')
+    const search=drawer.getByLabel('搜索会话')
+    await search.fill('agy')
+    assert.equal(await list.locator('button.hd-grip:enabled').count(),0)
+    await search.fill('')
+    await tap('刷新列表')
+    assert.deepEqual(await order(),expected)
+    const state=await read()
+    assert.equal(state.focus.length+state.sends.length+state.writes.length+state.renames.length,0)
+    assert.deepEqual(state.errors,[])
+    await connect()
+    assert.deepEqual(await order(),expected)
+    await page.setViewportSize({width:320,height:580})
+    await swipeHistory(page,cdp,list,false)
+    assert(await list.evaluate(el=>el.scrollTop>20),'dragging the row body must still scroll the drawer')
+    assert.deepEqual(await order(),expected)
+    ok('touch reorder inside pinned and regular groups, cancellation, reload, search and native list scrolling')
+  } finally {
+    await page.evaluate(saved=>{
+      for(const key of Object.keys(localStorage))if(/^herdr\.(pin|order)\./.test(key))localStorage.removeItem(key)
+      Object.assign(localStorage,saved)
+    },prefs)
+    await page.setViewportSize(viewport)
+  }
+}
+
+async function sidebarFont({page,drawer,role,tap,view,ok}) {
+  const viewport=page.viewportSize()
+  const otherSizes=()=>page.evaluate(()=>['herdr.readSize','herdr.size'].map(key=>localStorage.getItem(key)))
+  const before=await otherSizes()
+  const row=drawer.locator('.hd-option').filter({has:page.locator('[data-pane-id="'+codex.pane_id+'"]')})
+  const sizes=()=>row.evaluate(el=>['.hd-name','.hd-meta'].map(s=>parseFloat(getComputedStyle(el.querySelector(s)).fontSize)))
+  const settings=()=>drawer.locator('.hd-device').tap()
+  const back=async()=>{
+    await tap('返回终端')
+    await tap('打开会话列表')
+    await row.waitFor()
+  }
+  const resize=async(name,steps)=>{
+    for(let i=0;i<steps;i++)await tap(name)
+    assert(await role(name).isDisabled())
+  }
+  await page.reload({waitUntil:'domcontentloaded'})
+  await tap('连接默认会话')
+  assert.deepEqual(await sizes(),[16,12])
+  await settings()
+  await resize('增大侧栏字号',6)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('herdr.sidebarSize')),'22')
+  await page.reload({waitUntil:'domcontentloaded'})
+  await page.evaluate(()=>{window.testFixtures.panes[0].sharedName='模型评估与数据分析 · 长标题下也能管理会话和拖动排序'})
+  await tap('连接默认会话')
+  assert.deepEqual(await sizes(),[22,16])
+  await view('sidebar-size-large',320,640)
+  assert(await drawer.locator('.hd-list').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  assert(await row.locator('.hd-name').evaluate(el=>el.scrollWidth>el.clientWidth&&getComputedStyle(el).textOverflow==='ellipsis'))
+  await row.locator('button.hd-grip').tap()
+  await tap('管理会话 '+codex.pane_id)
+  await tap('取消')
+  await settings()
+  await resize('减小侧栏字号',10)
+  await back()
+  assert.deepEqual(await sizes(),[12,11])
+  await settings()
+  await tap('恢复默认侧栏字号')
+  await back()
+  assert.deepEqual(await sizes(),[16,12])
+  assert.deepEqual(await otherSizes(),before)
+  await page.setViewportSize(viewport)
+  ok('sidebar font 12–22, capped status, reload and narrow controls independent of chat and PTY sizes')
+}
+
 async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok}) {
   await page.reload({waitUntil:'domcontentloaded'})
   const panel=page.getByRole('dialog',{name:'对话目录',exact:true})
@@ -1721,6 +1839,10 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await races({page,drawer,feed,role,tap,show,read,ok,select,input})
     await shells({page,drawer,feed,role,tap,show,select,input,read,shot,view,ok})
     await testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok})
+    assert.deepEqual((await read()).errors,[])
+    await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
+    assert.deepEqual((await read()).errors,[])
+    await sidebarFont({page,drawer,role,tap,view,ok})
     assert.deepEqual((await read()).errors,[]);assert.deepEqual(external,[]);assert.deepEqual(failures,[]);assert.deepEqual(errors,[])
   } catch(e){
     errors.push(e.message)
