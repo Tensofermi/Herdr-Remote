@@ -429,7 +429,7 @@ export default function Herdr() {
             <button aria-label="打开对话目录" aria-expanded={showOutline} disabled={blocked||!pane||agents.waiting} onClick={openOutline}><ListOrdered size={21}/></button>
           </div>
         </nav>}
-      {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} posted={posted} refresh={refresh}
+      {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} refresh={refresh}
         openTerminal={openTerminal} paused={direct||agents.drawer||settings||!!sending||showOutline} previewing={agents.previewing}
         outline={showOutline} closeOutline={()=>setOutlineFor('')} font={reading}/> :
         !terminal&&<div className="hd-empty"><p>{agents.error||'正在获取会话…'}</p><button onClick={openList}>查看会话列表</button></div>}

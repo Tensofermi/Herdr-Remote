@@ -335,6 +335,36 @@ async function reading(page) {
   assert(await outline.getByPlaceholder('搜索提问').evaluate(e=>document.activeElement===e))
 }
 
+async function readingPosition(page) {
+  await connect(page)
+  const feed=page.locator('.hd-feed')
+  await button(feed,'加载更早').click()
+  const row=feed.getByText('预测误差分析 · 第 35 次检查',{exact:true})
+  await row.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await button(page,'回到最新').waitFor()
+  const y=(await row.boundingBox()).y
+  await page.evaluate(()=>claudeLog.append('assistant','进度更新\n\n'.repeat(50)+'第一阶段'))
+  await pane(page,4).click()
+  await feed.getByText('第一阶段',{exact:true}).waitFor()
+  await page.evaluate(()=>codexTurns.push({id:'f'.repeat(64),role:'assistant',text:'新增回复'}))
+  // Switching away again before history arrives must not clear the bookmark.
+  await hold(page,'herdr_history')
+  await pane(page,1).click()
+  await held(page)
+  await pane(page,4).click()
+  await feed.getByText('第一阶段',{exact:true}).waitFor()
+  await release(page)
+  await pane(page,1).click()
+  await row.waitFor()
+  assert(Math.abs((await row.boundingBox()).y-y)<2,'restore the same message and offset on an older page')
+  await button(page,'回到最新').click()
+  await feed.getByText('新增回复').waitFor()
+  await page.evaluate(()=>claudeLog.append('assistant','第二阶段'))
+  await pane(page,4).click()
+  await feed.getByText('第二阶段').waitFor()
+  assert(await feed.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<2),'a pane left at the tail must follow new replies')
+}
+
 async function routing(page) {
   await connect(page)
   // Chat hides the terminal, but xterm must still answer device status queries.
@@ -1394,7 +1424,7 @@ async function main() {
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
-      ['reading-width',readingWidth],['appearance',appearance],
+      ['reading-width',readingWidth],['reading-position',readingPosition],['appearance',appearance],
       ['app-updates',appUpdates],
     ]
     const failed=[]

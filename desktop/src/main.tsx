@@ -273,7 +273,7 @@ function App(){
       </header>}
       <div className="hd-term" ref={node} hidden={!isRaw}/>
       {online&&(!isRaw||direct)&&(pane?<PreviewContext.Provider value={gen}>
-        <Timeline key={gen+'/'+agents.viewKey} pane={pane} gen={gen} posted={posted} refresh={refresh}
+        <Timeline key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} refresh={refresh}
           paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} previewing={agents.previewing}
           outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure} media={Media}/>
         {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}

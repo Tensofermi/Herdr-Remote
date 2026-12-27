@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.1 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.1 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.1 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.2 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.2 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.2 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -78,7 +78,7 @@ Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用
 
 ### 看进度和长回复
 
-助手把公开说明、工具活动和最终答案写入历史后，三端都会按原顺序显示。工作中每次读取结束后约 1.3 秒再查一次。上翻时保留阅读位置，出现「有新进展」时点它回到末尾。若历史还没更新，展开「实时终端输出」可以只读查看当前面板最近 40 行。预览在屏幕内约每 1.5 秒更新，收起后停止，不会改变共享焦点。
+助手把公开说明、工具活动和最终答案写入历史后，三端都会按原顺序显示。工作中每次读取结束后约 1.3 秒再查一次。上翻后切换会话，回来时会接着上次的位置读。停在底部的会话继续跟随新消息。点「回到最新」可随时回到末尾。阅读位置仅在当前连接期间保留。若历史还没更新，展开「实时终端输出」可以只读查看当前面板最近 40 行。预览在屏幕内约每 1.5 秒更新，收起后停止，不会改变共享焦点。
 
 长消息按段传输，客户端自动补读相邻分段，合并后再排版。超过当前阅读窗口时，点「加载前段」「加载后续分段」或页边的翻页按钮继续读。提问正文、目录和历史标题会去掉成对的 `<pasted_content>` 包装，服务器原文保持不变。
 

@@ -46,6 +46,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   const [directGen, setDirectGen] = useState(0);
   const direct = !!gen && gen===directGen;
   const [rows, setList] = useState<Pane[]>([]);
+  const bookmarks = useMemo(() => new Map<string,Anchor>(), [gen]);
   const owner = useRef(gen);
   const list = owner.current===gen ? rows : [];
   const sync = useRef({at:0, watching:false});
@@ -210,7 +211,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
   // Reading a local note from storage doesn't invalidate the parent title.
   const localChanged=()=>setList(rows=>rows.slice());
-  return { gen, list, isCurrent, current, viewKey:selected, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
+  return { gen, list, isCurrent, current, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
     choose, error, loading, refresh, drawer, setDrawer, localChanged };
 }
 type Agents = ReturnType<typeof useAgents>;
@@ -369,8 +370,8 @@ const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:
   </article>;
 });
 
-export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
-  gen:number;pane:Pane;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
+export function Timeline({gen,pane,bookmarks,refresh,paused,posted,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
+  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
   media?:Media;readingWidth?:string;
 }) {
@@ -404,6 +405,20 @@ export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,cl
   useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
   const source=pane.agent&&pane.binding?target(gen,pane):null;
   const working=isWorking(pane);
+
+  // Capture before React removes the feed. A fast switch during the initial
+  // read must not replace a valid bookmark with an empty loading screen.
+  useLayoutEffect(()=>{
+    const node=el.current!,key=identity(pane);
+    return ()=>{
+      if(!shown.current||!node.clientHeight)return;
+      if(sticky.current)bookmarks.delete(key);
+      else {
+        const mark=anchor(node);
+        if(mark.key)bookmarks.set(key,mark);
+      }
+    };
+  },[]);
 
   function follow(on:boolean){
     sticky.current=on;
@@ -498,6 +513,24 @@ export function Timeline({gen,pane,refresh,paused,posted,openTerminal,outline,cl
       const cursor=paging?pageCursor(turns,older):{};
       data=await history(cursor,paging?40:probe?1:36);
       if(!valid())return;
+      const mark=!previous&&mode!=='latest'&&bookmarks.get(identity(pane));
+      if(mark&&data.messages.length){
+        // Prefer the normal latest page. An older turn may have moved out
+        // of that window while another session was open.
+        let page=data;
+        if(data.more&&!data.messages.some(t=>t.id===mark.key)){
+          try{page=await history({around:mark.key},40);}catch{ /* expired cursor: use latest */ }
+          if(!valid())return;
+        }
+        if(page.messages.some(t=>t.id===mark.key)){
+          const full=await complete(page,'around',valid);
+          if(!valid())return;
+          observeTail(data,true);
+          follow(false);
+          apply(full,mark);
+          return;
+        }
+      }
       setWarning(readWarning(data.warning));
       if(paging&&previous&&turns.length){
         data=combine(previous,data,older);
