@@ -1,15 +1,16 @@
-// CI checks a disposable build. Only an offline release machine signs for upgrades.
+// CI checks a disposable build. Only a release signer can approve upgrades.
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -44,6 +45,34 @@ export function checkUpgrade(previous, next) {
   );
 }
 
+function systemdSigner() {
+  const dir = process.env.CREDENTIALS_DIRECTORY;
+  requireCheck(process.platform === 'linux', 'sign-systemd requires Linux');
+  requireCheck(
+    dir && isAbsolute(dir) && lstatSync(resolve(dir), { throwIfNoEntry: false })?.isDirectory(),
+    'Expected a systemd credentials directory',
+  );
+  function credential(name, optional = false) {
+    const path = join(dir, name);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (optional && !info) return;
+    requireCheck(info?.isFile() && info.size > 0, 'Missing or invalid credential: ' + name);
+    return path;
+  }
+  // apksigner reads these files directly. Without a separate key password it
+  // tries the store password. Never read credentials into Node or prompt on stdin.
+  const store = credential('android-keystore');
+  const storePass = credential('android-store-pass');
+  const keyPass = credential('android-key-pass', true);
+  return [
+    '--ks',
+    store,
+    '--ks-pass',
+    'file:' + storePass,
+    ...(keyPass ? ['--key-pass', 'file:' + keyPass] : []),
+  ];
+}
+
 function run(args) {
   const { values, positionals } = parseArgs({
     args,
@@ -57,16 +86,19 @@ function run(args) {
     },
   });
   const [mode, file] = positionals;
-  const sign = mode === 'sign';
+  const systemd = mode === 'sign-systemd';
+  const sign = mode === 'sign' || systemd;
   requireCheck(
     positionals.length === 2 &&
-      ['ci', 'verify', 'sign'].includes(mode) &&
+      ['ci', 'verify', 'sign', 'sign-systemd'].includes(mode) &&
       (mode === 'ci' ? !values.previous : values.previous) &&
-      (sign
-        ? values.keystore && values.alias && values.out
-        : !values.keystore && !values.alias && !values.out),
-    'Usage: release-apk.mjs ci APK | verify APK --previous APK | sign APK --previous APK --keystore FILE --alias NAME --out APK',
+      (mode === 'sign' ? values.keystore : values.keystore === undefined) &&
+      (sign ? values.alias && values.out : !values.alias && !values.out),
+    'Usage: release-apk.mjs ci APK | verify APK --previous APK | ' +
+      'sign APK --previous APK --keystore FILE --alias NAME --out APK | ' +
+      'sign-systemd APK --previous APK --alias NAME --out APK',
   );
+  const signer = systemd ? systemdSigner() : null;
   requireCheck(
     config.identifier === appId && config.version === version,
     'Android package configuration mismatch',
@@ -117,15 +149,14 @@ function run(args) {
       copyFileSync(source, input);
       const before = candidate(input);
       requireCheck(before.code > previous.code, 'versionCode must increase');
-      // apksigner prompts directly. No password in argv, the checkout or our logs.
+      // Only interactive signing inherits the console for apksigner prompts.
       execFileSync(
         java,
         [
           '-jar',
           jar,
           'sign',
-          '--ks',
-          resolve(values.keystore),
+          ...(signer ?? ['--ks', resolve(values.keystore)]),
           '--ks-key-alias',
           values.alias,
           '--v4-signing-enabled',
@@ -134,7 +165,7 @@ function run(args) {
           signed,
           input,
         ],
-        { windowsHide: true, stdio: 'inherit' },
+        { windowsHide: true, stdio: systemd ? 'ignore' : 'inherit' },
       );
       const after = candidate(signed);
       requireCheck(after.code === before.code, 'APK changed during signing');

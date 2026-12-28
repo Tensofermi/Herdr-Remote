@@ -67,7 +67,7 @@ jobs:
       - name: Verify the mobile UI with local SSH fixtures
         run: |
           npm run test:connection
-          node --test tests/release-apk.test.mjs
+          node --test tests/release-apk.test.mjs ../tools/release-update.test.mjs
           node scripts/md-cases.mts
           npx playwright install --with-deps --only-shell chromium
           npm run math-check -- --dist dist
