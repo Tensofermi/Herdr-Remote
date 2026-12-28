@@ -25,8 +25,17 @@
 .hd-setup .srv .srv-top strong { font-size:17px }
 .hd-setup .srv .srv-actions { gap:3px }
 .hd-setup .srv .srv-actions button { padding:5px 9px }
-.serverbar div,.auth { min-width:0 }
-.serverbar b,.hd-device strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.auth { min-width:0 }
+.hd-drawer button.hd-quota-entry {
+  display:block; min-width:0; flex:1; padding:4px 6px; text-align:left;
+  font-size:min(var(--side-size),18px); color:var(--c-ink);
+}
+.hd-quota-entry b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.hd-quota-entry small,.hd-quota-entry small span {
+  display:flex; align-items:center; gap:4px; font-size:12px; font-weight:500; white-space:nowrap;
+}
+.hd-quota-entry small { color:var(--c-muted); gap:8px; margin-top:2px }
+.hd-quota-entry small span { color:var(--accent-text) }
 .access .authlabel { margin-top:20px }
 
 .srv .srv-dirs {display:grid; min-width:0; gap:9px; margin-block:12px 6px}

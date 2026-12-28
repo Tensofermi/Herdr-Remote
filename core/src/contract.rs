@@ -14,6 +14,14 @@ struct Object<T> {
     fields: T,
 }
 
+// Quota is a closed contract. Reject unrecognized keys at every level.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictObject<T> {
+    #[serde(flatten)]
+    fields: T,
+}
+
 fn matches<T: DeserializeOwned>(payload: &str, check: impl FnOnce(T) -> bool) -> bool {
     serde_json::from_str::<Object<T>>(payload).is_ok_and(|row| check(row.fields))
 }
@@ -31,7 +39,7 @@ macro_rules! wire {
         $(struct $row:ident { $($(#[serde(rename = $alias:literal)])? $key:ident: $ty:ty,)+ })+
     ) => {
         $(
-            #[derive(Deserialize)]
+            #[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq)]
             enum $name { $(#[serde(rename = $tag)] $variant),+ }
             #[cfg(test)]
             impl wire_types::Type for $name {
@@ -72,6 +80,37 @@ wire! {
     enum LaunchState { Ready => "ready", NotSent => "not_sent", Unconfirmed => "unconfirmed" }
     enum Role { User => "user", Assistant => "assistant", Activity => "activity" }
     enum Kind { Cx => "cx", Cc => "cc", Gm => "gm" }
+    enum QuotaSource { Codex => "codex", Agy => "agy", Claude => "claude" }
+    enum QuotaGroup {
+        Codex => "codex", Gemini => "gemini", Shared => "agy_shared",
+        Claude => "claude", Opus => "opus", Sonnet => "sonnet", Oauth => "oauth"
+    }
+    enum QuotaError {
+        Missing => "missing", Login => "login", Timeout => "timeout",
+        Unavailable => "unavailable", Unsupported => "unsupported"
+    }
+
+    // Do not forward extra fields from a provider or a cached snapshot to the WebView.
+    struct QuotaRow {
+        group: QuotaGroup,
+        #[serde(rename = "windowMinutes")]
+        window_minutes: u32,
+        remaining: f64,
+        #[serde(rename = "resetsAt")]
+        resets_at: Option<u64>,
+    }
+    struct QuotaProvider {
+        id: QuotaSource,
+        #[serde(rename = "updatedAt")]
+        updated_at: Option<u64>,
+        error: Option<QuotaError>,
+        rows: Vec<StrictObject<QuotaRow>>,
+    }
+    struct QuotaReport {
+        #[serde(rename = "checkedAt")]
+        checked_at: Option<u64>,
+        providers: Vec<StrictObject<QuotaProvider>>,
+    }
 
     // Missing or null provider metadata must not hide an ordinary shell,
     // an unknown agent or a pane awaiting identity.
@@ -189,6 +228,41 @@ wire! {
         limited: bool,
         warning: Option<String>,
     }
+}
+
+fn quota(report: QuotaReport) -> bool {
+    use QuotaGroup as G;
+    const LAST: u64 = 253_402_300_799;
+    let Some(checked) = report.checked_at else {
+        return report.providers.is_empty();
+    };
+    let mut sources = HashSet::new();
+    (1..=LAST).contains(&checked)
+        && report.providers.len() == 3
+        && report.providers.iter().all(|provider| {
+            let p = &provider.fields;
+            let mut windows = HashSet::new();
+            sources.insert(p.id)
+                && p.rows.len() <= 16
+                && p.updated_at.is_none() == p.rows.is_empty()
+                && p.updated_at.is_none_or(|at| (1..=checked).contains(&at))
+                && (p.error.is_some() || p.updated_at == Some(checked))
+                && p.rows.iter().all(|row| {
+                    let r = &row.fields;
+                    matches!(
+                        (p.id, r.group),
+                        (QuotaSource::Codex, G::Codex)
+                            | (QuotaSource::Agy, G::Gemini | G::Shared)
+                            | (
+                                QuotaSource::Claude,
+                                G::Claude | G::Opus | G::Sonnet | G::Oauth
+                            )
+                    ) && windows.insert((r.group, r.window_minutes))
+                        && (1..=525_600).contains(&r.window_minutes)
+                        && (0.0..=100.0).contains(&r.remaining)
+                        && r.resets_at.is_none_or(|at| (1..=LAST).contains(&at))
+                })
+        })
 }
 
 fn name_fields(name: Option<&str>, revision: Option<u32>) -> bool {
@@ -310,6 +384,11 @@ pub(crate) fn validate_reply(
     request: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let (valid, error) = match operation {
+        "quota" => (
+            serde_json::from_str::<StrictObject<QuotaReport>>(&payload)
+                .is_ok_and(|r| quota(r.fields)),
+            "无法核对账号额度 [quota_schema]",
+        ),
         "panes" => (
             matches(&payload, panes),
             "终端列表格式不兼容，请运行连接自检 [panes_schema]",
@@ -389,6 +468,37 @@ mod tests {
         assert!(!err.contains("private"));
     }
 
+    #[test]
+    fn quota_only_accepts_bounded_windows_from_the_right_account() {
+        accepted("quota", json!({"checkedAt":null, "providers":[]}));
+        let valid = json!({"checkedAt":200, "providers":[
+            {"id":"codex","updatedAt":200,"error":null,"rows":[
+                {"group":"codex","remaining":93.25,"windowMinutes":10080,"resetsAt":300}]},
+            {"id":"agy","updatedAt":120,"error":"timeout","rows":[
+                {"group":"agy_shared","remaining":0,"windowMinutes":300,"resetsAt":null}]},
+            {"id":"claude","updatedAt":null,"error":"missing","rows":[]}
+        ]});
+        accepted("quota", valid.clone());
+        for (path, value) in [
+            ("/checkedAt", json!(null)),
+            ("/providers/1/id", json!("codex")),
+            ("/providers/1/updatedAt", json!(210)),
+            ("/providers/1/rows/0/group", json!("claude")),
+            ("/providers/0/rows/0/remaining", json!(100.01)),
+            ("/providers/0/rows/0/windowMinutes", json!(0)),
+            ("/providers/2/error", json!("private")),
+        ] {
+            let mut bad = valid.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            rejected("quota", bad);
+        }
+        for path in ["", "/providers/1", "/providers/1/rows/0"] {
+            let mut bad = valid.clone();
+            bad.pointer_mut(path).unwrap()["private"] = json!("private");
+            rejected("quota", bad);
+        }
+    }
+
     // The production helper runs on Linux. Feed its current Python output
     // through the actual Rust decoder so a renamed field fails CI directly.
     #[cfg(target_os = "linux")]
@@ -409,7 +519,8 @@ mod tests {
         assert_eq!(
             operations,
             HashSet::from([
-                "history", "outline", "catalog", "models", "panes", "launch", "finish", "rename"
+                "history", "outline", "catalog", "models", "panes", "launch", "finish", "rename",
+                "quota"
             ])
         );
     }

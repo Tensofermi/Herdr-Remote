@@ -100,6 +100,15 @@ pub(crate) async fn herdr_diagnose(
 }
 
 #[tauri::command]
+pub(crate) async fn herdr_quota(
+    state: State<'_, Arc<Sessions>>,
+    gen: u64,
+    mode: String,
+) -> Result<String, String> {
+    state.inner().quota(gen, mode).await
+}
+
+#[tauri::command]
 pub(crate) async fn herdr_ping(state: State<'_, Arc<Sessions>>, gen: u64) -> Result<(), String> {
     state.inner().ping(gen).await
 }

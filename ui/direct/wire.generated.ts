@@ -7,6 +7,31 @@ export type Role = "user" | "assistant" | "activity";
 
 export type Kind = "cx" | "cc" | "gm";
 
+export type QuotaSource = "codex" | "agy" | "claude";
+
+export type QuotaGroup = "codex" | "gemini" | "agy_shared" | "claude" | "opus" | "sonnet" | "oauth";
+
+export type QuotaError = "missing" | "login" | "timeout" | "unavailable" | "unsupported";
+
+export type QuotaRow = {
+  group: QuotaGroup;
+  windowMinutes: number;
+  remaining: number;
+  resetsAt?: number | null;
+};
+
+export type QuotaProvider = {
+  id: QuotaSource;
+  updatedAt?: number | null;
+  error?: QuotaError | null;
+  rows: Array<QuotaRow>;
+};
+
+export type QuotaReport = {
+  checkedAt?: number | null;
+  providers: Array<QuotaProvider>;
+};
+
 export type Pane = {
   pane_id: string;
   terminal_id: string;

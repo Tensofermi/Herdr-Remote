@@ -176,6 +176,21 @@ module.exports = function install({system,blocked,blank}) {
         (!p || p.terminal_id!==terminalId || (p.binding!==binding && !(cmd==='herdr_read'&&binding===null))))
       fail(cmd+' used the wrong target')
     switch (cmd) {
+      case 'herdr_quota': {
+        if (!['cache','auto','refresh'].includes(a.mode) || Object.keys(a).length!==2)
+          fail('unexpected quota request')
+        if(state.quotaError)throw Error('PRIVATE_PROVIDER_DETAILS')
+        const now=Math.floor(Date.now()/1000)
+        const stale=a.mode==='cache'&&!state.freshQuota
+        const checkedAt=stale?now-650:a.mode==='auto'?now-(state.quotaAge||0):now
+        const row=(group,windowMinutes,remaining)=>({group,windowMinutes,remaining,resetsAt:now+windowMinutes*30})
+        return JSON.stringify({checkedAt,providers:[
+          {id:'codex',updatedAt:checkedAt,rows:[row('codex',10080,stale?99:a.mode==='refresh'?64:84)]},
+          {id:'agy',updatedAt:checkedAt,rows:[row('gemini',300,88), row('gemini',10080,73.52),
+            row('agy_shared',300,36),row('agy_shared',10080,17)]},
+          {id:'claude',updatedAt:checkedAt-1200,error:'timeout',rows:[row('claude',300,100),row('claude',10080,67.5)]},
+        ]})
+      }
       case 'herdr_resize': case 'herdr_ping': case 'herdr_write': case 'herdr_key': return
       case 'herdr_panes':
         if (a.probe && !state.dirty) return 'null'

@@ -1,4 +1,6 @@
 import { Diagnostics } from '../../ui/direct/Diagnostics';
+import { QuotaButton, useQuota } from '../../ui/direct/Quota';
+import { QuotaDialog } from '../../ui/direct/QuotaDialog';
 import { StrictMode, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
@@ -30,7 +32,7 @@ const iconFor=(p:Pane)=>{
   return <span className={'agent '+(p.agent||'shell')}><Icon size={18}/></span>;
 };
 type Lock={gen:number;id:string};
-type Dialog='settings'|'disconnect'|null;
+type Dialog='settings'|'disconnect'|'quota'|null;
 function App(){
   const [link,setLink]=useState(idle);
   const [note,show]=useState('');
@@ -56,6 +58,7 @@ function App(){
   const online=link.state==='online';
   const gen=online?link.gen:0;
   const agents=useAgents(gen,()=>!!ssh.current?.isCurrent(gen));
+  const quota=useQuota(gen,agents.isCurrent);
   const recovery=useLaunchRecovery(gen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane=agents.current;
   const id=pane&&!agents.waiting?identity(pane):'';
@@ -246,7 +249,8 @@ function App(){
     });
   }
   const canDrop=(e:React.DragEvent)=>e.dataTransfer.types.includes('Files')&&online&&!blocked&&!dialog&&!document.querySelector('.hs-sheet,.hd-edit');
-  const toolbar=<div className="serverbar"><span className="dot"/><div><b>{serverLabel()}</b><small>默认会话</small></div>
+  const toolbar=<div className="serverbar"><span className="dot"/>
+    <QuotaButton open={()=>setDialog('quota')} disabled={blocked}/>
     <button aria-label="设置" title="设置" disabled={blocked} onClick={()=>setDialog('settings')}><Settings2 size={18}/></button>
     <button aria-label="断开连接" title="断开连接" disabled={blocked} onClick={disconnect}><Power size={17}/></button>
   </div>;
@@ -279,7 +283,8 @@ function App(){
         {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}
       </PreviewContext.Provider>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
     </main>
-    {dialog&&<div className="shade" onClick={()=>setDialog(null)}>
+    {online&&dialog==='quota'&&<QuotaDialog {...quota} close={()=>setDialog(null)}/>}
+    {dialog&&dialog!=='quota'&&<div className="shade" onClick={()=>setDialog(null)}>
       <section className="settings" role="dialog" aria-modal="true" aria-label="设置" onClick={e=>e.stopPropagation()}>
         <header><h2>{dialog==='disconnect'?'断开 SSH 连接？':'设置'}</h2><button aria-label="关闭设置" onClick={()=>setDialog(null)}><X size={20}/></button></header>
         {dialog==='disconnect'?<>

@@ -89,7 +89,6 @@ html:has(.hd-root) { overscroll-behavior-x:none; }
 .hd-drawer h2 span { color:var(--c-faint); font-size:.93em; }
 .hd-drawer .hd-direct { flex:none; min-height:44px; margin:2px 4px; padding-inline:10px; gap:9px; color:var(--c-ink); }
 .hd-drawer .hd-direct small { color:var(--c-muted); }
-.hd-drawer .hd-device strong { min-width:0; }
 .hd-session:not(.hd-chat) .hd-reading { display:none; }
 .hd-direct-host { min-width:0; display:grid; line-height:1.32; }
 .hd-direct-host strong { font-size:13px; white-space:nowrap; }
@@ -118,7 +117,8 @@ html:has(.hd-root) { overscroll-behavior-x:none; }
 .hd-state[data-state=blocked] { background:var(--c-wait); }
 .hd-state[data-state=done] { background:var(--c-done); }
 .hd-state[data-state=unknown] { background:none; border:1px solid currentColor; }
-.hd-drawer .hd-device { min-height:54px; margin:4px 4px 0; border-top:1px solid var(--c-line); border-radius:0; color:var(--c-ink); gap:10px; }
+.hd-device-row { display:flex; flex:none; align-items:center; gap:6px; min-height:58px; margin:4px 4px 0; border-top:1px solid var(--c-line); }
+.hd-drawer .hd-device { width:48px; min-height:48px; color:var(--c-ink); }
 @media(max-height:370px) {
   .hd-mobilebar { padding:3px 10px; }
   .hd-tools, .hd-mobilebar button.hd-circle { height:39px; }

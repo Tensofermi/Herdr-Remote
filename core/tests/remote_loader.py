@@ -14,6 +14,8 @@ def load(name):
         parts = [REMOTE / "providers" / (agent + ".py") for agent in ("codex", "claude", "agy")] + parts
     elif name == "herdr_manage":
         parts = [REMOTE / "herdr_aliases.py"] + parts
+    elif name == "herdr_quota":
+        parts = [REMOTE / "herdr_aliases.py", REMOTE / "herdr_quota_providers.py"] + parts
     source = b"\n".join(part.read_bytes() for part in parts)
     exec(compile(source, str(path), "exec"), vars(module))
     return module

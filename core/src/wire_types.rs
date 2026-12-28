@@ -21,6 +21,7 @@ names! {
     i64 => "number",
     u64 => "number",
     u32 => "number",
+    f64 => "number",
 }
 
 impl<T: Type> Type for Option<T> {
@@ -33,6 +34,12 @@ impl<T: Type> Type for Option<T> {
 impl<T: Type> Type for Vec<T> {
     fn name() -> String {
         format!("Array<{}>", T::name())
+    }
+}
+
+impl<T: Type> Type for super::StrictObject<T> {
+    fn name() -> String {
+        T::name()
     }
 }
 

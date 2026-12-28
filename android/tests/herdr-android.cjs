@@ -64,7 +64,7 @@ function bridge({photoPath,model,panes,harnesses}) {
     gen:0,copy:false,genCount:0,opens:[],writes:[],uploads:0,closes:[],reads:[],errors:[],
     alive:[],resizes:[],invalidPath:false,hold:false,history:[],focus:[],sends:[],keys:[],
     update:'',holdRead:'',outlineUnavailable:false,settingsOpened:false,
-    updateCalls:[],
+    updateCalls:[],quotaCalls:[],
     catalog:[], modelLookups:[], launches:[], finishes:[], created:[], renames:[],
     rejectNext:'', deferNext:'', nextBusy:false, nextState:'ready', checks:[], fallback:false,
   }
@@ -163,6 +163,23 @@ function bridge({photoPath,model,panes,harnesses}) {
           state.gen=gen;state.opens.push({gen,cols,rows});return
         case 'herdr_resize': state.resizes.push({gen,cols,rows});return
         case 'herdr_ping': return
+        case 'herdr_quota': {
+          const {mode}=args
+          if(!gen||gen!==state.gen||!['cache','auto','refresh'].includes(mode)||Object.keys(args).length!==2)
+            fail('unexpected quota request')
+          state.quotaCalls.push(mode)
+          if(mode==='cache')return JSON.stringify({checkedAt:null,providers:[]})
+          const now=Math.floor(Date.now()/1000)
+          const limits=(group,short,week)=>[
+            {group,windowMinutes:300,remaining:short,resetsAt:now+7200},
+            {group,windowMinutes:10080,remaining:week,resetsAt:now+345600},
+          ]
+          return reply(cmd,JSON.stringify({checkedAt:now,providers:[
+            {id:'codex',updatedAt:now,rows:limits('codex',mode==='refresh'?64:78,52)},
+            {id:'agy',updatedAt:now,rows:[...limits('gemini',93,68),...limits('agy_shared',42,35)]},
+            {id:'claude',updatedAt:now,rows:limits('claude',81,56)},
+          ]}))
+        }
         case 'herdr_diagnose':
           if(!gen||gen!==state.gen)fail('wrong connection')
           return {version:1,checks:[
@@ -1234,6 +1251,56 @@ async function sidebarFont({page,drawer,role,tap,view,ok}) {
   ok('sidebar font 12–22, capped status, reload and narrow controls independent of chat and PTY sizes')
 }
 
+async function accountQuota({page,drawer,role,tap,read,shot,ok}) {
+  const viewport=page.viewportSize()
+  await page.setViewportSize({width:320,height:640})
+  await page.reload({waitUntil:'domcontentloaded'})
+  await page.evaluate(()=>{
+    window.__herdrBars={top:40,bottom:48}
+    window.__herdrApplyBars()
+  })
+  await tap('连接默认会话')
+  await drawer.waitFor()
+  await page.waitForFunction(()=>testState.quotaCalls.includes('auto'))
+  const dialog=page.getByRole('dialog',{name:'账号额度'})
+  await tap('查看账号额度')
+  await dialog.getByText('剩余 78%',{exact:true}).waitFor()
+  assert.deepEqual((await read()).quotaCalls,['cache','auto'])
+  for(const name of ['Codex','AGY','Gemini','Claude 与 GPT 共享','Claude Code'])
+    await dialog.getByRole('heading',{name,exact:true}).waitFor()
+  assert.equal(await dialog.getByRole('progressbar').count(),8)
+  assert(await dialog.evaluate(el=>{
+    const rect=el.getBoundingClientRect()
+    return rect.left>=0 && rect.right<=innerWidth && rect.top>=19 && rect.bottom<=innerHeight-23 &&
+      [el,...el.querySelectorAll('.quota-body,.quota-limit')].every(node=>node.scrollWidth<=node.clientWidth+1)
+  }),'quota dialog respects system insets and fits a 320px screen')
+  await shot('quota-narrow')
+
+  await page.evaluate(()=>testState.deferNext='herdr_quota')
+  await tap('刷新额度')
+  await page.waitForFunction(()=>!!window.releaseReply)
+  await dialog.getByText(/正在刷新，请稍后/).waitFor()
+  const refresh=role('刷新额度')
+  assert(await refresh.isDisabled())
+  const box=await refresh.boundingBox()
+  await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
+  assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
+  await dialog.waitFor({state:'hidden'})
+  await drawer.waitFor()
+  await page.evaluate(()=>window.releaseReply())
+  await tap('查看账号额度')
+  await dialog.getByText('剩余 64%',{exact:true}).waitFor()
+  await tap('关闭额度')
+  await drawer.locator('.hd-device').tap()
+  await role('返回终端').waitFor()
+  assert.equal(await dialog.count(),0)
+  const state=await read()
+  assert.deepEqual(state.quotaCalls,['cache','auto','refresh'])
+  assert.equal(state.focus.length+state.writes.length+state.sends.length+state.keys.length,0)
+  await page.setViewportSize(viewport)
+  ok('320px quota and settings touch targets, single refresh and Android Back to the drawer during refresh')
+}
+
 async function appUpdates({page,role,tap,read,view,ok}) {
   const current=require('../package.json').version
   const latest='99.0.1'
@@ -1956,6 +2023,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
     assert.deepEqual((await read()).errors,[])
     await sidebarFont({page,drawer,role,tap,view,ok})
+    assert.deepEqual((await read()).errors,[])
+    await accountQuota({page,drawer,role,tap,read,shot,ok})
     assert.deepEqual((await read()).errors,[])
     await appearance({page,drawer,role,tap,select,view,ok})
     assert.deepEqual((await read()).errors,[])

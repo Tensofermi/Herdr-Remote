@@ -281,6 +281,118 @@ async function diagnostics(page) {
   for(const name of ['herdr_focus','herdr_write','herdr_send','herdr_launch']) assert.equal((await calls(page,name)).length,0)
 }
 
+const quotaModes=async page=>(await calls(page,'herdr_quota')).map(c=>c.mode)
+async function accountQuota(page) {
+  const open=button(page,'查看账号额度')
+  const dialog=page.getByRole('dialog',{name:'账号额度'})
+  const refresh=button(dialog,'刷新额度')
+  const waiting=dialog.getByRole('status').filter({hasText:'正在刷新，请稍后'})
+  const remaining=n=>dialog.getByText('剩余 '+n+'%',{exact:true})
+  await hold(page,'herdr_quota')
+  await connect(page)
+  await held(page)
+  assert.deepEqual(await quotaModes(page),['cache'])
+  // Stale cache remains readable while the automatic check is on the wire.
+  await hold(page,'herdr_quota')
+  await release(page)
+  await held(page)
+  await fits(page,open)
+  await open.click()
+  await waiting.waitFor()
+  await remaining(99).waitFor()
+  assert(await refresh.isDisabled())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state:'hidden'})
+  assert(await open.evaluate(el=>el===document.activeElement),'Escape restores keyboard focus')
+  await open.click()
+  await waiting.waitFor()
+  assert.deepEqual(await quotaModes(page),['cache','auto'])
+  await release(page)
+  await remaining(84).waitFor()
+  assert.equal(await remaining(99).count(),0)
+  assert.equal(await dialog.getByRole('progressbar').count(),7)
+  const agy=dialog.getByRole('region',{name:'AGY'})
+  await agy.getByText('Claude 与 GPT 共享').waitFor()
+  await agy.getByText('剩余 73.5%').waitFor()
+  const claude=dialog.getByRole('region',{name:'Claude Code'})
+  await claude.getByText(/查询超时.*上次结果/).waitFor()
+  await claude.getByText('剩余 67.5%').waitFor()
+  await fits(page,dialog)
+  await snapshot(page,'quota')
+
+  await hold(page,'herdr_quota')
+  await refresh.evaluate(el=>{el.click();el.click()})
+  await held(page)
+  await waiting.waitFor()
+  assert(await refresh.isDisabled())
+  await remaining(84).waitFor()
+  await page.mouse.click(5,5)
+  await dialog.waitFor({state:'hidden'})
+  await open.click()
+  await waiting.waitFor()
+  assert.deepEqual(await quotaModes(page),['cache','auto','refresh'])
+  await release(page)
+  await remaining(64).waitFor()
+  await page.evaluate(()=>{qa.quotaError=true})
+  await refresh.click()
+  await dialog.getByRole('alert').filter({hasText:/刷新失败.*上次结果/}).waitFor()
+  await remaining(64).waitFor()
+  assert(!(await dialog.innerText()).includes('PRIVATE_PROVIDER_DETAILS'))
+
+  // A late success cannot populate a replacement connection whose first read failed.
+  await page.evaluate(()=>{qa.quotaError=false})
+  await hold(page,'herdr_quota')
+  await refresh.click()
+  await held(page)
+  await page.evaluate(()=>{qa.quotaError=true;window.loseLink()})
+  await waitCall(page,'herdr_open',2)
+  await dialog.waitFor({state:'hidden'})
+  await open.click()
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await dialog.getByRole('progressbar').count(),0)
+  await release(page)
+  assert.equal(await dialog.getByRole('progressbar').count(),0)
+  assert(!(await dialog.innerText()).includes('上次结果'))
+  const opens=await calls(page,'herdr_open')
+  const queries=await calls(page,'herdr_quota')
+  assert.equal(queries.at(-2).gen,opens[0].gen)
+  assert.equal(queries.at(-1).gen,opens[1].gen)
+  assert.equal(queries.at(-1).mode,'cache')
+  for(const cmd of ['herdr_focus','herdr_send','herdr_write','herdr_key','herdr_launch'])
+    assert.equal((await calls(page,cmd)).length,0)
+}
+
+async function quotaTimer(page) {
+  const visibility=(hidden,fresh)=>page.evaluate(([hidden,fresh])=>{
+    qa.freshQuota=fresh
+    Object.defineProperty(document,'hidden',{configurable:true,value:hidden})
+    document.dispatchEvent(new Event('visibilitychange'))
+  },[hidden,fresh])
+  await page.evaluate(()=>{qa.freshQuota=true})
+  await connect(page)
+  await waitCall(page,'herdr_quota')
+  await page.clock.fastForward(9*60*1000)
+  assert.deepEqual(await quotaModes(page),['cache'],'fresh cache skips an immediate provider call')
+  await page.evaluate(()=>{qa.quotaAge=540})
+  await page.clock.fastForward(62*1000)
+  await waitCall(page,'herdr_quota',2)
+  assert.deepEqual(await quotaModes(page),['cache','auto'])
+  await page.evaluate(()=>{qa.quotaAge=0})
+  await page.clock.fastForward(62*1000)
+  await waitCall(page,'herdr_quota',3)
+  assert.deepEqual(await quotaModes(page),['cache','auto','auto'],'use the remaining TTL of another device’s snapshot')
+  await visibility(true,false)
+  await page.clock.fastForward(21*60*1000)
+  assert.deepEqual(await quotaModes(page),['cache','auto','auto'],'no background quota polling')
+  await visibility(false,false)
+  await waitCall(page,'herdr_quota',5)
+  assert.deepEqual(await quotaModes(page),['cache','auto','auto','cache','auto'])
+  await button(page,'断开连接').click()
+  await button(page,'连接 Herdr').waitFor()
+  await page.clock.fastForward(11*60*1000)
+  assert.equal((await quotaModes(page)).length,5,'disconnect stops automatic refresh')
+}
+
 async function reading(page) {
   await button(page,'连接 Herdr').waitFor()
   await snapshot(page,'start')
@@ -1439,7 +1551,7 @@ async function main() {
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
       ['reading-width',readingWidth],['reading-position',readingPosition],['appearance',appearance],
-      ['app-updates',appUpdates],
+      ['app-updates',appUpdates],['quota',accountQuota],['quota-timer',quotaTimer],
     ]
     const failed=[]
     for (const [name,test] of cases) {
@@ -1459,7 +1571,7 @@ async function main() {
       })
       const system=name==='device'?null:name==='system-keys'?['id_ed25519','id_rsa']:'id_ed25519'
       await page.addInitScript(fixture,{blank:name==='servers',system,blocked:name==='invalid'})
-      if (test===timeline||test===parts||test===identityRecovery||test===agentStatus) await page.clock.install()
+      if (test===timeline||test===parts||test===identityRecovery||test===agentStatus||test===quotaTimer) await page.clock.install()
       try {
         await page.goto(origin)
         await test(page)

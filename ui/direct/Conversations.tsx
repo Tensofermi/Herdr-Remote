@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
-import { serverLabel } from './profiles';
+import { QuotaButton } from './Quota';
 import { SessionNames, panelKey, localNote } from './SessionNames';
 import { useSessionOrder } from './SessionOrder';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
@@ -216,7 +216,8 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
 }
 type Agents = ReturnType<typeof useAgents>;
 
-export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, recovery,rail, terminal}: {
+export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed, blocked, recovery,rail, terminal}: {
+  showQuota?:()=>void;
   terminal:()=>void;
   agents:Agents; settings:()=>void; select:(p:Pane)=>boolean; blocked:boolean; recovery:LaunchRecovery;
   notice:(msg:string)=>void; onClosed:(id:string)=>void;
@@ -306,7 +307,11 @@ export function Sidebar({agents:a, settings, select, notice, onClosed, blocked, 
         disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
         <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>
       </button>
-      {rail?.footer||<button className="hd-device" disabled={blocked} onClick={settings}><span className="hd-dot"/><strong>{serverLabel()}</strong><Settings2 size={20} className="hd-push"/></button>}
+      {rail?.footer||<div className="hd-device-row">
+        <span className="hd-dot"/>
+        {showQuota&&<QuotaButton disabled={blocked} open={showQuota}/>}
+        <button type="button" aria-label="设置" className="hd-device" disabled={blocked} onClick={settings}><Settings2 size={20}/></button>
+      </div>}
       {editing && <div className="hd-overlay hd-edit" onClick={cancel}>
         <SessionNames gen={a.gen} pane={editing} live={live} title={name(editing)+' · '+editing.pane_id}
           original={original(editing)} isCurrent={a.isCurrent} refresh={a.refresh} pending={finishing}

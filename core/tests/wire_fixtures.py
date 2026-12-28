@@ -17,6 +17,20 @@ def harness(name, case):
 
 
 def replies():
+    # Exercise the actual cache + provider bundle without touching local CLI logins.
+    from tempfile import TemporaryDirectory
+    quota = run_path(str(Path(__file__).with_name("remote_loader.py")))["load"]("herdr_quota")
+    with TemporaryDirectory() as home:
+        quota.HOME = Path(home)
+        quota.query_all = lambda: {
+            "codex": dict(error=None, rows=quota._quota_rows("codex", {
+                "rateLimits": {"primary": {"windowDurationMins": 10080, "usedPercent": 25}}})),
+            "agy": dict(error="timeout", rows=[]),
+            "claude": dict(error="missing", rows=[]),
+        }
+        results = quota.quota("auto")
+        assert results["providers"][0]["rows"][0]["remaining"] == 75
+        yield "quota", results
     with harness("management", "ManagementTests") as (manage, env):
         manage.m.identity["shell_status"] = lambda *_: {"shell_ready": False}
         yield "launch", manage.launch("cx", env["IDS"]["cx"])

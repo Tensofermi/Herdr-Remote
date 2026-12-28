@@ -1,4 +1,6 @@
 import { Diagnostics } from '../../../ui/direct/Diagnostics';
+import { useQuota } from '../../../ui/direct/Quota';
+import { QuotaDialog } from '../../../ui/direct/QuotaDialog';
 import { ServerForm } from '../../../ui/direct/ServerForm';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -56,6 +58,7 @@ export default function Herdr() {
   const [working, setWorking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const [reader, setReader] = useState(false);
   const [background, setBackground] = useState(keep);
@@ -71,6 +74,7 @@ export default function Herdr() {
   const connecting = link.state === 'opening' || link.state === 'retry';
   const liveGen=online ? link.gen : 0;
   const agents = useAgents(liveGen,()=>!!ssh.current?.isCurrent(liveGen));
+  const quota = useQuota(liveGen,agents.isCurrent);
   const recovery=useLaunchRecovery(liveGen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane = agents.current;
   const [bound, setTerminal] = useState(false);
@@ -234,7 +238,7 @@ export default function Herdr() {
       if (next.state !== 'online') {
         // The shared PTY has no stable destination across SSH connections.
         setDrafts(d=>Object.fromEntries(Object.entries(d).filter(([id])=>!id.startsWith('direct/'))));
-        setSettings(false); setReader(false); setMenu(false); setTerminal(false); setExtra(false);
+        setQuotaOpen(false); setSettings(false); setReader(false); setMenu(false); setTerminal(false); setExtra(false);
         endMedia();keysLane.current.broken=true;setTyping(false);
         sendToken.current++;inSend.current=false;setSending('');setBusy(false);setConfirmStop(false);
         if(next.state==='idle')setKeyState(native?.keyState?.());
@@ -274,6 +278,7 @@ export default function Herdr() {
 
   useEffect(() => {
     window.__herdrBack = () => {
+      if (quotaOpen) {setQuotaOpen(false);return 'hint';}
       if (inSend.current||keysLane.current.count>0) {notify('正在写入，请稍候');return 'hint';}
       if (showOutline) setOutlineFor('');
       else if (menu) setMenu(false);
@@ -290,7 +295,7 @@ export default function Herdr() {
       return 'hint';
     };
     return () => { delete window.__herdrBack; };
-  }, [settings, reader, connecting, menu, agents.drawer, agents.previewing, extra, terminal, online, link.gen, showOutline]);
+  }, [quotaOpen, settings, reader, connecting, menu, agents.drawer, agents.previewing, extra, terminal, online, link.gen, showOutline]);
   useEffect(() => {
     const el = draft.current;
     if (!el || !online) return;
@@ -465,8 +470,10 @@ export default function Herdr() {
         <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
       </div>}
       {online && agents.drawer && !terminal && <Sidebar key={link.gen} agents={agents} select={choose} notice={notify}
+        showQuota={()=>setQuotaOpen(true)}
         onClosed={removeDrafts} blocked={blocked} recovery={recovery} terminal={directTerminal}
         settings={()=>{agents.setDrawer(false);setSettings(true);}}/>}
+      {online && quotaOpen && <QuotaDialog {...quota} close={()=>setQuotaOpen(false)}/>}
       {(picking || sending) && <small className="hd-job">{sending || '正在选择图片…'}</small>}
       {menu && <div className="hd-shade" onClick={() => setMenu(false)}>
         <section role="dialog" aria-label="Herdr 快捷操作" onClick={e => e.stopPropagation()}>

@@ -261,6 +261,38 @@ fn decode_jpeg(data: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Sessions {
+    /// Quota queries start independent CLI processes. Never hold the history
+    /// reader lock, issue terminal input or interpolate WebView text into code.
+    pub async fn quota(&self, gen: u64, mode: String) -> Result<String, String> {
+        let call = match mode.as_str() {
+            "cache" => "run_quota('cache')",
+            "auto" => "run_quota('auto')",
+            "refresh" => "run_quota('refresh')",
+            _ => return Err("未知的额度操作".into()),
+        };
+        let ssh = self.session(gen)?;
+        let bundle = concat!(
+            include_str!("../remote/herdr_aliases.py"),
+            "\n",
+            include_str!("../remote/herdr_quota_providers.py"),
+            "\n",
+            include_str!("../remote/herdr_quota.py"),
+            "\n",
+        );
+        let response = crate::ssh::exchange(
+            ssh,
+            "exec python3 -I -B -".into(),
+            [bundle, call].concat().into_bytes(),
+            16 * 1024,
+            if mode == "cache" { 8 } else { 45 },
+        )
+        .await
+        .map_err(|_| "暂时无法获取账号额度")?;
+        self.session(gen)?;
+        let result = String::from_utf8(response).map_err(|_| "无法解析账号额度")?;
+        crate::contract::validate("quota", result)
+    }
+
     pub async fn panes(&self, gen: u64) -> Result<String, String> {
         self.pane_updates(gen, None).await
     }

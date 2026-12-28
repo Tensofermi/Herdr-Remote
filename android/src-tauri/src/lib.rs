@@ -62,6 +62,7 @@ pub fn run() {
             ipc::herdr_close,
             ipc::herdr_ping,
             ipc::herdr_diagnose,
+            ipc::herdr_quota,
             ipc::herdr_panes,
             ipc::herdr_catalog,
             ipc::herdr_models,
