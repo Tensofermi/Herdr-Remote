@@ -12,9 +12,10 @@ herdr-core = { path = "core" }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
 russh = { version = "0.66.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
-tauri = "2"
-tauri-build = "2"
-tauri-plugin-opener = "2"
+# Tauri 2.13 moved GTK/WebKitGTK off the affected glib 0.18 series.
+tauri = "2.13.1"
+tauri-build = "2.8.1"
+tauri-plugin-opener = "2.7.3"
 tokio = { version = "1", features = ["macros", "sync"] }
 zeroize = "1"
 

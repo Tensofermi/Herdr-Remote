@@ -130,7 +130,7 @@ Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用
 
 在仓库根目录运行。使用 Rust stable、Node.js 24 和 npm workspaces。Python 测试使用 Linux 或 WSL。已有 Chromium 或 Edge 时可以通过 `CHROMIUM_PATH` 指定可执行文件，跳过浏览器安装。
 
-三个 Rust 工程共用根目录的 `Cargo.lock`。按目标分别构建，避免桌面端专用的依赖特性进入 Android。升级依赖后运行 `python3 tools/check_workspace.py`，检查 Android、Windows、两种 Mac 架构和独立核心库的依赖树。
+三个 Rust 工程共用根目录的 `Cargo.lock`。Tauri 2.13 要求 Rust 1.92 或更高版本。按目标分别构建，避免桌面端专用的依赖特性进入 Android。升级依赖后运行 `python3 tools/check_workspace.py`，检查全平台依赖树中的 `glib` 版本，以及 Android、Windows、两种 Mac 架构和独立核心库的依赖特性。
 
 ```sh
 cargo test --locked --manifest-path core/Cargo.toml
