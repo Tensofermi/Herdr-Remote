@@ -1,3 +1,5 @@
+import { ConversationChanges, isNewCommand } from './newConversation';
+import { kinds, launchers } from './profiles';
 import { readWarning } from './readWarnings';
 import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -26,7 +28,7 @@ import { SpeechButton } from './Speech';
 import { stopSpeech } from './speechPlayer';
 
 export type { Pane } from './agentStatus';
-export const identity = (p: Pane) => [panelKey(p),p.agent||'-',p.binding||'-'].join('/');
+export const identity = (p: Pane) => [panelKey(p),p.agent||'-',p.binding||'-'].join('/')+(p.firstPrompt?'/new/'+p.firstPrompt:'');
 // If the selected terminal briefly loses its binding, keep its reader and
 // draft keys. Every operation still uses the latest pane record.
 const selectedPane = (p:Pane,key:string) => identity(p)===key ||
@@ -62,10 +64,27 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   const request = useRef(0);
   const refreshing = useRef(false);
   const last = useRef('');
-  const identified=useRef(new Map<string,string>());
+  const changes=useRef(new ConversationChanges());
+  const [launch,setLaunch]=useState<'new'|'history'|'fresh'|null>(null);
+  function openNew(){
+    setLaunch('fresh');setDrawer(true);
+  }
+  function returnToPrevious(){
+    if (!isCurrent()) return;
+    changes.current.cancel();
+    void refresh();
+  }
+  function afterSend(p:Pane,text:string,enter:boolean) {
+    if (!isCurrent() || last.current!==identity(p) || (!p.firstPrompt&&!isNewCommand(p,text,enter))) return;
+    changes.current.sent(panelKey(p),p,gen);
+    const key=identity(p);
+    setList(rows=>rows.map(row=>selectedPane(row,key)?
+      {...row,binding:undefined,can_close:false,identityReason:p.firstPrompt?'正在核对新对话':'正在等待新对话'}:row));
+    void refresh();
+  }
   function enterDirect(){
     if(!isCurrent())return;
-    preview('');setDrawer(false);setDirectGen(gen);
+    changes.current.cancel();preview('');setDrawer(false);setDirectGen(gen);
   }
   function leaveDirect(){ setDirectGen(0); }
   function choose(p: Pane) {
@@ -90,23 +109,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
       if(probe && data===null)return;
       const all = data?.result?.panes;
       if(!Array.isArray(all))throw new SyntaxError();
-      // A new process may accept its first prompt without a thread ID. Once
-      // identified, that same process must never fall back to process-only
-      // writes, even when it is not the currently selected pane.
-      const tracked=new Map<string,string>();
-      const panes = all.filter(p => p.pane_id && p.terminal_id).map(p=>{
-        const key=panelKey(p);
-        const known=identified.current.get(key);
-        if(known)tracked.set(key,known);
-        if(p.agent&&p.binding&&p.processBinding){
-          if(p.sessionId&&p.binding!==p.processBinding)tracked.set(key,p.processBinding);
-          else if(known===p.processBinding&&p.binding===known){
-            return {...p,binding:undefined,can_close:false,identityReason:'会话 ID 暂未确认'};
-          }
-        }
-        return p;
-      });
-      identified.current=tracked;
+      const panes=changes.current.reconcile(all.filter(p=>p.pane_id&&p.terminal_id),panelKey);
       const at=Date.now();
       sync.current={at,watching:!!data?.result?.watching};
       setList(old=>annotate(panes,old,at));
@@ -115,6 +118,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
       // first thread. A new binding always gets its own reader and draft.
       const promoted = !old && panes.find(p=>p.agent && p.binding &&
         (identity({...p,binding:undefined})===last.current ||
+         (p.fresh && last.current.startsWith(panelKey(p)+'/'+p.agent+'/')) ||
          (p.processBinding && p.sessionId && identity({...p,binding:p.processBinding})===last.current)));
       // A harness can exit back to Bash, or be started again from there.
       // Stay on that terminal, keeping the two input identities separate.
@@ -144,7 +148,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   }
   useEffect(() => {
     if(owner.current!==gen){
-      owner.current=gen;setList([]);
+      owner.current=gen;setList([]);changes.current.cancel();setLaunch(null);
       last.current='';selectId('');preview('');
     }
     sync.current={at:0,watching:false};
@@ -216,7 +220,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   // Reading a local note from storage doesn't invalidate the parent title.
   const localChanged=()=>setList(rows=>rows.slice());
   return { gen, list, isCurrent, current, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
-    choose, error, loading, refresh, drawer, setDrawer, localChanged };
+    choose, error, loading, refresh, drawer, setDrawer, localChanged, afterSend, launch, setLaunch, openNew, returnToPrevious };
 }
 type Agents = ReturnType<typeof useAgents>;
 
@@ -227,7 +231,7 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   notice:(msg:string)=>void; onClosed:(id:string)=>void;
   rail?:{brand:ReactNode; footer:ReactNode; icon:(p:Pane)=>ReactNode};
 }) {
-  const [launch,setLaunch]=useState<'new'|'history'|null>(null);
+  const {launch,setLaunch}=a;
   const [confirming,confirmClose]=useState(false);
   const [closing,setClosing]=useState(false);
   const finishing=useRef(false);
@@ -301,7 +305,8 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   });
   const launcher=launch&&<div className="hd-overlay">
     <SessionManager gen={a.gen} panes={a.list} current={a.current} history={launch==='history'}
-      refresh={a.refresh} select={p=>{const ok=select(p);if(ok&&rail)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
+      initialKind={launch==='fresh'?kinds.find(k=>launchers[k].agent===a.current?.agent):undefined}
+      refresh={a.refresh} select={p=>{const ok=select(p);if(ok)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
   </div>;
   if(launcher&&!rail)return launcher;
   function closeDrawer() {
@@ -434,8 +439,8 @@ export function useScrollAfterSend(){
   return {enabled,control};
 }
 
-export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSend,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
-  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;
+export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSend,openTerminal,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,media,previewing}:{
+  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;openNew:()=>void;returnToPrevious:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
   media?:Media;readingWidth?:string;
 }) {
@@ -467,7 +472,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
   const frozen=waiting&&(previewing||!!result?.messages.length);
   useEffect(()=>{ if(paused||frozen) stopSpeech(); },[paused,frozen]);
   useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
-  const source=pane.agent&&pane.binding?target(gen,pane):null;
+  const source=pane.agent&&pane.binding&&!pane.firstPrompt?target(gen,pane):null;
   const working=isWorking(pane);
 
   // Capture before React removes the feed. A fast switch during the initial
@@ -602,7 +607,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
         setError('');return; // A temporary empty result cannot erase a good page.
       }
     }
-    if(!data.messages.length){
+    if(!data.messages.length&&!pane.fresh){
       const raw=await invoke<string>('herdr_read',{...target(gen,pane),lines:rows});
       if(!valid())return;
       data={...data,messages:[],snapshot:raw||'面板暂无输出',more:raw.split('\n').length>=rows&&rows<10000};
@@ -785,6 +790,9 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
         {!warning&&result?.limited&&<small>已显示最近可获取的记录</small>}
         {error&&<p role="alert">{error} <button onClick={()=>void request('refresh')}>重试</button></p>}
         {!result&&!error&&<p className="hd-wait">正在读取对话…</p>}
+        {result&&pane.fresh&&!turns.length&&!error&&<p role="status" className="hd-wait">
+          {pane.firstPrompt?'新对话 · 发送第一条消息后同步记录':'正在等待新对话记录…'}
+        </p>}
         {result?.snapshot&&<><div className="hd-fallback">{shellReady(pane)?'Bash · 命令将在此终端执行':pane.agent?'仅有终端输出':'终端输出'}</div><div className="hd-snapshot">{result.snapshot}</div></>}
         {!pane.agent&&!shellReady(pane)&&pane.binding&&<button className="hd-blocked" onClick={openTerminal}>打开原始终端操作</button>}
         {turns.map(({role,text,id,part,end})=><Fragment key={part?.id||id}>
@@ -802,7 +810,11 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
       </div>
     </div>
     {previewing?<LiveOutput gen={gen} pane={pane} paused={paused} screen/>:
-    waiting?<button className="hd-rechecking" onClick={openTerminal}>{pane.identityReason||'正在自动核对会话'} · 查看只读终端</button>:
+    waiting?<div className="hd-recovery">
+      <button className="hd-rechecking" onClick={openTerminal}>{pane.identityReason||'正在自动核对会话'} · 查看只读终端</button>
+      {pane.previousConfirmed&&<button className="hd-another" onClick={returnToPrevious}>返回原对话</button>}
+      {pane.agent&&<button className="hd-another" onClick={openNew}>另开 {name(pane)} 会话</button>}
+    </div>:
     (away||result?.newer||news)&&<button className={'hd-latest'+(news?' has-new':'')} aria-label="回到最新" onClick={latest}>
       <ArrowDown size={22}/>{news&&<span>有新进展</span>}</button>}
   </div>

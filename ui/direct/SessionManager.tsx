@@ -12,7 +12,7 @@ const levels:Record<string,string> = {
 };
 type Destination = Pick<Receipt,'paneId'|'terminalId'>;
 type Props = {
-  gen:number; panes:Pane[]; current?:Pane; history:boolean;
+  gen:number; panes:Pane[]; current?:Pane; history:boolean; initialKind?:Kind;
   refresh:()=>Promise<Pane[]|undefined>; select:(p:Pane)=>boolean;
   blocked:boolean; recovery:LaunchRecovery;
   dismiss:()=>void; notice:(msg:string)=>void;
@@ -151,8 +151,8 @@ function stamp(value:number) {
   return date.toLocaleString('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 }
 const workspaceOf=(p:Pane)=>p.workspace_id||p.pane_id.split(':')[0];
-export function SessionManager({gen,panes,current,history,refresh,select,dismiss,blocked,recovery}:Props) {
-  const [kind,setKind]=useState<Kind>('cx');
+export function SessionManager({gen,panes,current,history,initialKind,refresh,select,dismiss,blocked,recovery}:Props) {
+  const [kind,setKind]=useState<Kind>(initialKind||'cx');
   const [options,setOptions]=useState<Model[]>([]);
   const [model,setModel]=useState('');
   const [effort,setEffort]=useState('');

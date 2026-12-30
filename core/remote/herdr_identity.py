@@ -190,17 +190,23 @@ def claude_id(pid, cwd, ticks):
 
 
 def agy_locks(pid):
+    """Group held presence locks by conversation, retaining fd and inode
+    for history's before/after check. /new can leave unlocked fds open.
+    """
     process = Path("/proc", str(pid))
-    locks = set()
-    for f in (process / "fd").iterdir():
+    locks = {}
+    for fd, link in descriptors(pid):
+        target = Path(link)
+        if (target.parent != AGY / Agy.PRESENCE or target.suffix != Agy.LOCK_SUFFIX
+                or not UUID.fullmatch(target.stem)):
+            continue
         try:
-            target = Path(os.readlink(f))
-            if (target.parent != AGY / Agy.PRESENCE or target.suffix != Agy.LOCK_SUFFIX
-                    or not UUID.fullmatch(target.stem)):
+            info = (process / "fdinfo" / fd.name).read_text()
+            if not re.search(r"^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+", info, re.M):
                 continue
-            info = (process / "fdinfo" / f.name).read_text()
-            if re.search(r"^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+", info, re.M) and f.samefile(target):
-                locks.add(target.stem)
+            st = fd.stat()
+            if os.path.samestat(st, target.stat()):
+                locks.setdefault(target.stem, set()).add((fd.name, st.st_dev, st.st_ino))
         except FileNotFoundError:
             continue
     return locks
@@ -569,7 +575,7 @@ def identify(pane, group, *, listing=False):
         sid = claude_id(pid, cwd, ticks)
         reserved = {sid} if sid else explicit
     elif agent == Agy.AGENT:
-        locks = agy_locks(pid)
+        locks = set(agy_locks(pid))
         sid = next(iter(locks)) if len(locks) == 1 else None
         reserved = locks or explicit
     else:

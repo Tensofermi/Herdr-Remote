@@ -354,34 +354,16 @@ def agy_history(pid, sid, limit, flags, mode, anchor):
         process = Path("/proc") / str(pid)
         if process.stat().st_uid != os.geteuid():
             return []
-        schema = identity["Agy"]
-        root = Path.home() / schema.ROOT
-        presence = root / schema.PRESENCE
-        # Session identity comes only from a held lock, never from cwd or mtime.
-        locks = []
-        for fd in (process / "fd").iterdir():
-            try:
-                target = Path(os.readlink(fd))
-            except FileNotFoundError:
-                continue
-            if (target.parent == presence and target.suffix == schema.LOCK_SUFFIX
-                    and identity["UUID"].fullmatch(target.stem)):
-                locks.append((fd, target))
-        if len(locks) != 1:
+        before = identity["agy_locks"](pid)
+        if before.keys() != {sid}:
             return []
-        fd, lock = locks[0]
-        if lock.stem != sid:
-            return []
-        info = process / "fdinfo" / fd.name
-        held = re.compile(r"^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+", re.M)
-        if not held.search(info.read_text()) or not fd.samefile(lock):
-            return []
-        path = schema.transcript(root, lock.stem)
+        path = identity["Agy"].transcript(identity["AGY"], sid)
         if path.resolve(strict=True) != path:
             return []
         messages = page(agy_records(path, sid, flags, mode), limit, flags, mode, anchor)
-        # A process that changed conversations or exited while reading invalidates this result.
-        if os.readlink(fd) != str(lock) or not held.search(info.read_text()) or not fd.samefile(lock):
+        # Require the same unique session and at least one unchanged locked fd.
+        after = identity["agy_locks"](pid)
+        if after.keys() != {sid} or before[sid].isdisjoint(after[sid]):
             raise ValueError("AGY lock changed")
         return messages
     except (OSError, ValueError, TypeError, OverflowError, AttributeError, KeyError, IndexError, RecursionError) as error:

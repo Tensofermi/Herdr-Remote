@@ -197,6 +197,47 @@ class AgyHistoryTests(unittest.TestCase):
         self.assertEqual("".join(m["text"] for m in earlier[1:] + recent[:-1]), reply)
         self.assertEqual(self.read("outline")[0]["id"], earlier[0]["id"])
 
+    def test_only_one_held_conversation_counts_after_new(self):
+        self.question("新对话")
+        previous = Path(self.lock.name).with_name(SID[:-1] + "3.lock")
+        with previous.open("w") as old:
+            fcntl.flock(old, fcntl.LOCK_EX)
+            self.assertEqual(self.read(), [])  # two genuinely held locks
+            fcntl.flock(old, fcntl.LOCK_UN)
+            # The old fd can outlive the lock. dup() is still just one lock.
+            self.assertEqual([row["text"] for row in self.read()], ["新对话"])
+            with os.fdopen(os.dup(self.lock.fileno()), "w"):
+                self.assertEqual([row["text"] for row in self.read("outline")], ["新对话"])
+
+    def test_second_lock_acquired_mid_read_discards_messages(self):
+        self.question("已失效")
+        other = Path(self.lock.name).with_name(SID[:-1] + "3.lock")
+        page = self.h.page
+        with other.open("w") as second:
+            def switch(*args):
+                rows = page(*args)
+                fcntl.flock(second, fcntl.LOCK_EX)
+                return rows
+
+            with mock.patch.object(self.h, "page", side_effect=switch):
+                self.assertEqual(self.read(), [])
+
+    def test_reusing_same_fd_and_name_with_another_inode_invalidates_read(self):
+        self.question("已失效")
+        replacement = Path(self.lock.name).with_suffix(".tmp")
+        page = self.h.page
+
+        def replace(*args):
+            rows = page(*args)
+            with replacement.open("w") as new:
+                fcntl.flock(new, fcntl.LOCK_EX)
+                replacement.replace(self.lock.name)
+                os.dup2(new.fileno(), self.lock.fileno())
+            return rows
+
+        with mock.patch.object(self.h, "page", side_effect=replace):
+            self.assertEqual(self.read(), [])
+
     def test_lock_required_for_prompts_and_activities(self):
         self.question("继续")
         self.append("PLANNER_RESPONSE", "准备处理", tool_calls=[call("manage_task")])

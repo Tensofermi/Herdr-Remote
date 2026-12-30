@@ -1,6 +1,6 @@
 {
   "name": "herdr-romote",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "private": true,
   "workspaces": [
     "android",
@@ -10,7 +10,7 @@
     "icons": "node tools/icons.mjs",
     "lint": "eslint android/src desktop/src ui --max-warnings 0",
     "format:check": "prettier --check eslint.config.mjs ui/direct/readWarnings.ts ui/direct/historyPages.ts ui/tests/historyPages.test.mjs",
-    "test:history": "node --test ui/tests/historyPages.test.mjs"
+    "test:history": "node --test ui/tests/historyPages.test.mjs ui/tests/newConversation.test.mjs"
   },
   "prettier": {
     "singleQuote": true,

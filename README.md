@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.7 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.7 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.7 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.8 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.8 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.8 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -92,6 +92,10 @@ Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用
 ### 会话正在核对时
 
 客户端优先核对前台进程实际持有的会话写锁和打开的记录文件。如果写锁由 Codex `app-server` 持有，还要确认终端与它的连接，以及完整标题是否唯一匹配。
+
+在对话框中单独发送 `/new` 后，客户端会立即核对当前面板。助手切换到新会话时，原对话的草稿和记录不会带过去。有些助手收到第一条消息才创建会话 ID，确认仍是原来的空闲进程后，可以先发一条普通文字。等新会话确认后，再发附件或使用「仅粘贴」。
+
+如果从历史恢复的助手仍占用旧 ID，或者无法确定当前会话，可以点「另开会话」，核对助手和工作区后新建。原面板会保留。直接在终端执行的 `/new` 没有客户端发送回执，仍需等助手提供新会话 ID。
 
 暂时无法确认时，客户端保留已显示的对话，暂停发送并自动复查。「只读终端」可查看面板画面，不会切换共享焦点。助手提问、面板列表失败或对话解析迟迟未恢复时，可从左栏直接进入[Herdr 终端](#直接操作-herdr)。
 

@@ -155,6 +155,7 @@ export default function Herdr() {
   async function openTerminal(){
     if (blocked) return;
     if(!pane){directTerminal();return;}
+    if(pane.firstPrompt){notify('请先发送新对话的第一条消息');return;}
     if(agents.waiting){setOutlineFor('');agents.togglePreview();return;}
     setBusy(true);
     try {
@@ -329,6 +330,9 @@ export default function Herdr() {
     if (composeLocked || !c || (!direct&&!pane) || !id || inSend.current || keysLane.current.count>0 ||
         (bound&&rawTarget.current!==selected) || (direct&&images.length>0) ||
         (!terminal&&!usable(pane)&&!commandLine) || (!text.trim() && !images.length)) return;
+    if(!terminal&&pane?.firstPrompt&&(!enter||pane.stale||images.length||text.trimStart().startsWith('/'))){
+      notify('请先发送一条普通文字消息，或刷新会话状态');return;
+    }
     if(!terminal&&pane?.agent_status==='blocked'){notify('该面板正在等待确认，请打开终端回答');return;}
     if(commandLine&&(!enter||images.length||/[\r\n\t]/.test(text))){
       notify('这里只能发送单行命令。多行输入请打开原始终端');return;
@@ -369,6 +373,7 @@ export default function Herdr() {
       } else {
         const data=await content();guard();
         await invoke('herdr_send',{...target(gen,pane!),text:data,enter});
+        if(ticket===sendToken.current)agents.afterSend(pane!,data,enter);
         if(current()){
           if(enter)setPosted(n=>n+1);else setRefresh(n=>n+1);
           setExtra(false);
@@ -437,7 +442,7 @@ export default function Herdr() {
           </div>
         </nav>}
       {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
-        openTerminal={openTerminal} paused={direct||agents.drawer||settings||!!sending||showOutline} previewing={agents.previewing}
+        openTerminal={openTerminal} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} paused={direct||agents.drawer||settings||!!sending||showOutline} previewing={agents.previewing}
         outline={showOutline} closeOutline={()=>setOutlineFor('')} font={reading}/> :
         !terminal&&<div className="hd-empty"><p>{agents.error||'正在获取会话…'}</p><button onClick={openList}>查看会话列表</button></div>}
       <div className="hd-term" ref={node}/>
@@ -447,7 +452,7 @@ export default function Herdr() {
           onMouseDown={e => e.preventDefault()} disabled={!!sending} onClick={() => ssh.current?.key(data)}>
           {Icon ? <Icon size={17}/> : label}</button>)}
       </div>}
-      {!terminal&&extra&&usable(pane)&&<div className="hd-keys">
+      {!terminal&&extra&&!pane?.firstPrompt&&usable(pane)&&<div className="hd-keys">
         {[['回车','enter'],['Esc','esc'],['Tab','tab'],['↑','up'],['↓','down'],['Ctrl C','ctrl+c']].map(([title,key])=>
           <button key={key} disabled={occupied} onClick={()=>keyPress(key)}>{title}</button>)}
       </div>}
@@ -459,16 +464,16 @@ export default function Herdr() {
       </div>}
       {(direct || (bound&&rawTarget.current===selected) || (!terminal&&(usable(pane)||agents.waiting)) || commandLine) && <div className="hd-compose">
         {commandLine||direct?<SquareTerminal className="hd-shell-icon" size={20} aria-hidden/>:<>
-        {!terminal && !text && !images.length && <button aria-label="更多按键" disabled={agents.waiting} onClick={()=>setExtra(!extra)}>{extra?<X size={20}/>:<Plus size={22}/>}</button>}
-        <button aria-label="选择图片" disabled={composeLocked || images.length >= 4} onClick={() => {
+        {!terminal && !pane?.firstPrompt && !text && !images.length && <button aria-label="更多按键" disabled={agents.waiting} onClick={()=>setExtra(!extra)}>{extra?<X size={20}/>:<Plus size={22}/>}</button>}
+        {!pane?.firstPrompt&&<button aria-label="选择图片" disabled={composeLocked || images.length >= 4} onClick={() => {
           if (images.length) notify('最多四张，超出的图片会略过');
           startMedia('photo');
-        }}><ImagePlus size={21}/></button>
+        }}><ImagePlus size={21}/></button>}
         <button aria-label="语音输入" disabled={composeLocked} onClick={() => startMedia('voice')}><Mic size={21}/></button>
         </>}
-        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={terminal?'发送前核对焦点':agents.waiting?'正在核对会话':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
+        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={terminal?'发送前核对焦点':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
           readOnly={!!sending||(!direct&&agents.waiting)} onChange={e => setText(e.target.value)} />
-        {!commandLine&&(terminal || text || images.length>0) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
+        {!commandLine&&(terminal || !pane?.firstPrompt&&(text || images.length>0)) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
         <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
       </div>}
       {online && agents.drawer && !terminal && <Sidebar key={link.gen} agents={agents} select={choose} notice={notify}

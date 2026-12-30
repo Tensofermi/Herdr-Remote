@@ -2,7 +2,7 @@ import type { Pane as WirePane } from './wire.generated';
 
 // Display-only metadata. Sending, focus and close still use the authoritative
 // target, raw agent_status and server-side process/session checks.
-export type Pane = WirePane & { stale?: boolean; finishedUntil?: number };
+export type Pane = WirePane & { stale?: boolean; finishedUntil?: number; firstPrompt?: string; fresh?: boolean; previousConfirmed?: boolean };
 
 export const working = (p: Pane) => !p.stale && ['working', 'busy', 'running'].includes(p.agent_status || '');
 

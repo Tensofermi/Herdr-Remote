@@ -855,6 +855,43 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   await tap('返回对话')
   assert.equal(await input.inputValue(),'只属于这条对话')
   ok('identity flap preserves draft and attachment, read-only preview never writes and confirmed questions enter the correct PTY')
+
+  await page.reload({waitUntil:'domcontentloaded'})
+  await tap('连接默认会话')
+  await drawer.waitFor()
+  await select(codex)
+  const binding='b'.repeat(64)
+  await page.evaluate(binding=>{
+    // Change only the conversation on the next list read. Another device
+    // takes focus, while Codex keeps its process, pane and terminal.
+    const ipc=window.__TAURI_INTERNALS__, invoke=ipc.invoke
+    ipc.invoke=(cmd,args)=>{
+      if(cmd==='herdr_panes'&&!args.probe&&testState.sends.at(-1)?.text==='/new'){
+        ipc.invoke=invoke
+        const {panes,history}=testFixtures
+        Object.assign(panes[0],{binding,sessionId:'90000000-1234-4abc-8123-000000000001',focused:false})
+        panes[1].focused=true
+        history.set(panes[0].pane_id,[{role:'assistant',text:'新对话的回答'}])
+      }
+      return invoke(cmd,args)
+    }
+  },binding)
+  await input.fill('/new')
+  await tap('发送并回车')
+  await feed.getByText('新对话的回答',{exact:true}).waitFor()
+  assert(!await drawer.isVisible())
+  assert.equal(await feed.locator('.hd-message').count(),1)
+  assert.equal(await input.inputValue(),'')
+  await input.fill('发给新对话')
+  await tap('发送并回车')
+  await page.waitForFunction(()=>testState.sends.length===2)
+  const sent=await read()
+  assert.deepEqual(sent.sends.map(s=>[s.paneId,s.terminalId,s.binding,s.text,s.enter]),[
+    [codex.pane_id,codex.terminal_id,codex.binding,'/new',true],
+    [codex.pane_id,codex.terminal_id,binding,'发给新对话',true],
+  ])
+  assert.equal(sent.writes.length+sent.focus.length+sent.launches.length,0)
+  ok('Android /new follows the new Codex session without opening the drawer or switching to the focused pane')
 }
 
 // Port the 0.3.0 race reproductions to real taps and delayed backend replies.

@@ -190,6 +190,7 @@ function App(){
   }
   function attach(files:File[]){
     if(!files.length||lock.current)return;
+    if(pane?.firstPrompt){tell('新对话请先发送一条文字消息');return}
     if(isRaw||!usable(pane)){tell('请先打开助手对话再添加附件');return}
     try{update({...draft,files:appendFiles(draft.files,files)})}catch(e){tell(String(e))}
   }
@@ -215,6 +216,7 @@ function App(){
     if(direct){ssh.current?.term.blur();agents.leaveDirect();return}
     if(isRaw){setRaw('');bump(n=>n+1);void agents.refresh();return}
     if(!pane){directTerminal();return}
+    if(pane.firstPrompt){tell('请先发送新对话的第一条消息');return}
     if(agents.waiting){index('');agents.togglePreview();return}
     void operate('正在确认终端…',async(p,guard)=>{
       if(!p.binding||(p.agent&&!usable(p)))throw Error('无法确认当前终端，请先刷新');
@@ -230,6 +232,9 @@ function App(){
       tell('这里只能执行单行命令，多行操作请切换到终端');return;
     }
     if(!shell&&!usable(pane))return;
+    if(pane.firstPrompt&&(!enter||pane.stale||draft.files.length||draft.text.trimStart().startsWith('/'))){
+      tell('请先发送一条普通文字消息，或刷新会话状态');return;
+    }
     if(pane.agent_status==='blocked'){tell('助手正在等待确认，请先打开原始终端');return}
     if(!enter&&draft.text.includes('\t')){
       tell('仅粘贴时不支持 Tab，请改用发送或先转为空格');return;
@@ -241,6 +246,7 @@ function App(){
         await invoke('herdr_send',{...target(gen,p),text,enter});
       }catch(e){throw Error(String(e)+'。草稿已保留，请先核对远端是否收到')}
       if(!ssh.current?.isCurrent(gen))return;
+      agents.afterSend(p,text,enter);
       save(all=>{const next={...all};if(next[id]===draft)delete next[id];return next});
       if(current.current===id){
         if(enter)sent(n=>n+1);else bump(n=>n+1);
@@ -280,7 +286,7 @@ function App(){
       <div className="hd-term" ref={node} hidden={!isRaw}/>
       {online&&(!isRaw||direct)&&(pane?<PreviewContext.Provider value={gen}>
         <Timeline key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
-          paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} previewing={agents.previewing}
+          paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} previewing={agents.previewing}
           outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure} media={Media}/>
         {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}
       </PreviewContext.Provider>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}

@@ -431,10 +431,13 @@ u_str LISTEN 0 0 * 11 * 19
     def action_fixture(self):
         self.configure("claude", "Claude")
         self.register(A)
+        self.bind_actions()
+
+    def bind_actions(self):
         self.pane.update(focused=True, agent_status="idle")
         self.action = load("herdr_action")
         self.action.identity = vars(self.i)
-        self.action.DIRECTORY.mkdir(parents=True)
+        self.action.DIRECTORY.mkdir(parents=True, exist_ok=True)
         self.ops = []
         self.action.call = self.rpc
         self.req = dict(pane="w1:p1", terminal="term_abc", binding=self.current()["binding"], lines=20)
@@ -454,6 +457,88 @@ u_str LISTEN 0 0 * 11 * 19
     def perform(self, action, value=""):
         payload = json.dumps(dict(self.req, action=action, value=value)).encode()
         self.action.run(base64.b64encode(payload))
+
+    def assert_stale_binding(self, binding):
+        with self.assertRaises(self.h.SessionChanged):
+            self.read(binding)
+        self.req["binding"] = binding
+        for action in ("read", "check", "prompt", "paste", "key"):
+            with self.assertRaises(SystemExit) as caught:
+                self.perform(action, "enter")
+            self.assertEqual(json.loads(caught.exception.code)["code"], "target_changed")
+        self.assertEqual(self.ops, [])
+
+    def check_new_transition(self, active, resume):
+        for resumed in (False, True):
+            with self.subTest(resumed=resumed):
+                self.proc["argv"] = [self.pane["agent"]] + ([resume, A] if resumed else [])
+                with active(A):
+                    self.bind_actions()
+                    before = self.current()
+                    self.assertEqual(before["sid"], A)
+                    self.assertNotEqual(before["binding"], before["processBinding"])
+                    self.perform("check")
+                    self.assertEqual(self.read(before["binding"])[0]["text"], "msg-a")
+
+                # /new has detached A but has not yet registered B.
+                self.assert_stale_binding(before["binding"])
+                blank = self.current()
+                if resumed:
+                    # A launch argument still reserves A. Do not grant a weak binding.
+                    self.assertIsNone(blank)
+                    self.assert_stale_binding(before["processBinding"])
+                else:
+                    self.assertIsNone(blank["sid"])
+                    self.assertEqual(blank["binding"], before["processBinding"])
+                    self.assertEqual(self.read(blank["binding"]), [])
+                    self.req["binding"] = blank["binding"]
+                    self.perform("check")
+
+                with active(B):
+                    after = self.current()
+                    self.assertEqual(after["sid"], B)
+                    self.assertEqual(after["processBinding"], before["processBinding"])
+                    self.assertNotIn(after["binding"], (before["binding"], before["processBinding"]))
+                    self.assert_stale_binding(before["binding"])
+                    self.assert_stale_binding(before["processBinding"])
+                    self.req["binding"] = after["binding"]
+                    self.perform("check")
+                    self.assertEqual(self.read(after["binding"])[0]["text"], "msg-b")
+
+    def test_claude_new_registration_gap(self):
+        self.configure("claude", "Claude")
+
+        @contextlib.contextmanager
+        def active(sid):
+            self.transcript(sid)
+            self.register(sid)
+            try:
+                yield
+            finally:
+                (self.i.CLAUDE / "sessions" / f"{self.pid}.json").unlink()
+
+        self.check_new_transition(active, "--resume")
+
+    def test_codex_new_writer_gap(self):
+        self.make_codex()
+        self.pane["terminal_title_stripped"] = ""
+        self.i.visible_matches.return_value = set()
+        self.check_new_transition(self.writer, "resume")
+
+    def test_agy_new_presence_gap(self):
+        self.configure("agy", "Gemini")
+        folder = self.i.AGY / "presence"
+        folder.mkdir(parents=True)
+
+        @contextlib.contextmanager
+        def active(sid):
+            self.write(self.i.Agy.transcript(self.i.AGY, sid),
+                       dict(type="PLANNER_RESPONSE", source="MODEL", status="DONE", content="msg-" + sid[0]))
+            with (folder / (sid + ".lock")).open("w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+
+        self.check_new_transition(active, "--conversation")
 
     def test_action_failures_return_only_structured_public_fields(self):
         self.action_fixture()

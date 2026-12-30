@@ -961,6 +961,71 @@ async function identityRecovery(page) {
   assert.equal((await calls(page,'herdr_focus')).length,1,'unidentified shells are read-only')
 }
 
+async function newThread(page,agent) {
+  const original=await page.evaluate(agent=>{
+    const p=codexPane
+    p.agent=agent
+    // Expose the transition only when the client actually refreshes the list.
+    // Until then a concurrent history read still addresses the old binding.
+    const ipc=window.__TAURI_INTERNALS__, invoke=ipc.invoke
+    let step=0
+    ipc.invoke=(cmd,args)=>{
+      if(cmd==='herdr_panes'&&!args.probe&&qa.completed.filter(c=>c==='herdr_send').length>step){
+        changeFocus()
+        codexTurns.length=0
+        if(++step===1)Object.assign(p,{binding:p.processBinding,sessionId:null})
+        else if(step===2){
+          Object.assign(p,{binding:'b'.repeat(64),sessionId:'12345678-1234-4321-8123-000000000099'})
+          codexTurns.push({role:'assistant',id:'a'.repeat(64),text:'新对话的回答'})
+        }else Object.assign(p,{binding:null,sessionId:null,identityReason:'无法确认当前会话'})
+      }
+      return invoke(cmd,args)
+    }
+    return {...p}
+  },agent)
+  await connect(page)
+  const feed=page.locator('.hd-feed')
+  const send=async text=>{
+    await draft(page).fill(text)
+    await button(page,'发送').click()
+  }
+  await send('/new')
+  // Normal full polling takes at least 7.5s. No manual refresh or terminal
+  // interaction should be needed to submit the first prompt after /new.
+  await feed.locator('.hd-message').first().waitFor({state:'detached',timeout:6000})
+  assert.equal(await draft(page).inputValue(),'')
+  assert.equal(await button(page,'添加附件').count(),0)
+  assert.equal(await button(page,'仅粘贴').count(),0)
+  assert.equal((await calls(page,'herdr_read')).length,0)
+  await send('新的第一条消息')
+  await feed.getByText('新对话的回答',{exact:true}).waitFor({timeout:11500})
+  assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
+  assert.equal(await draft(page).inputValue(),'')
+  assert.equal(await feed.locator('.hd-message').count(),1)
+
+  // Even an acknowledged /new cannot authorize writes without a binding.
+  await send('/new')
+  await page.locator('.hd-rechecking').waitFor()
+  assert(await draft(page).isDisabled())
+  await page.evaluate(()=>Object.assign(codexPane,{processBinding:'f'.repeat(64),identityReason:'进程已更换'}))
+  await button(page,'刷新列表').click()
+  await page.locator('.hd-rechecking').filter({hasText:'进程已更换'}).waitFor()
+  assert(await draft(page).isDisabled())
+  assert(await button(page,'发送').isDisabled())
+  assert.deepEqual((await calls(page,'herdr_send')).map(c=>[c.paneId,c.terminalId,c.binding,c.text,c.enter]),[
+    [original.pane_id,original.terminal_id,original.binding,'/new',true],
+    [original.pane_id,original.terminal_id,original.processBinding,'新的第一条消息',true],
+    [original.pane_id,original.terminal_id,'b'.repeat(64),'/new',true],
+  ])
+  await page.locator('.hd-another').click()
+  const kind={codex:'cx',agy:'gm',claude:'cc'}[agent]
+  assert.equal(await page.locator('.hs-harness [aria-pressed=true]').getAttribute('data-kind'),kind)
+  await button(page,'返回会话列表').click()
+  assert(await draft(page).isDisabled())
+  for(const cmd of ['herdr_focus','herdr_key','herdr_write','herdr_launch'])
+    assert.equal((await calls(page,cmd)).length,0,cmd)
+}
+
 async function timeline(page) {
   await page.evaluate(()=>{
     claudeLog.pane.agent_status='working'
@@ -2217,6 +2282,7 @@ async function main() {
       ['servers',servers],['diagnostics',diagnostics],['reading',reading],['device',device],['routing',routing],['sessions',sessions],
       ['attachments',attachments],['switch',p=>interrupted(p,false)],['disconnect',p=>interrupted(p,true)],
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
+      ...['codex','agy','claude'].map(agent=>['new-thread-'+agent,page=>newThread(page,agent)]),
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['session-projects',sessionProjects],

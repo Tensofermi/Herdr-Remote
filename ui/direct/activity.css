@@ -30,8 +30,13 @@
 }
 .hd-reading.hd-verifying { display:flex; flex-direction:column }
 .hd-reading.hd-verifying .hd-feed { position:relative; inset:auto; flex:1; min-height:0 }
+.hd-recovery {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:center;
+  gap:4px 10px; padding:5px 8px 10px;
+}
+.hd-reading button.hd-another { color:var(--c-ink); text-decoration:underline; min-height:38px; font-size:13px }
 .hd-reading button.hd-rechecking {
-  flex:none; margin:5px auto 10px;
+  flex:none; margin:0;
   width:max-content; max-width:92%; padding:8px 14px; color:var(--c-ink);
   background:var(--c-panel); border:1px solid var(--c-line); border-radius:20px;
   font-size:13px; box-shadow:0 2px 12px #0002;
