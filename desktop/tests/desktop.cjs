@@ -1424,6 +1424,188 @@ async function sidebarSize(page) {
   assert.equal(Number(await terminal()),Number(originalTerm)+1)
 }
 
+async function dragSession(page,source,target,cancel=false) {
+  const from=await source.boundingBox(), to=await target.boundingBox()
+  await page.mouse.move(from.x+from.width/2,from.y+from.height/2)
+  await page.mouse.down()
+  await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8})
+  if(cancel)await page.keyboard.press('Escape')
+  await page.mouse.up()
+}
+
+async function projectUpgrade(page) {
+  const previous=await page.evaluate(()=>{
+    const scope='demo@SHA256:'+'A'.repeat(43)
+    const ids=[2,3,0,1].map(i=>qa.panes[i])
+    const order=ids.map(p=>JSON.stringify([p.pane_id,p.terminal_id]))
+    localStorage.setItem('herdr.order.'+scope,JSON.stringify(order))
+    const pin=ids[0]
+    localStorage.setItem('herdr.pin.'+scope+'/'+pin.pane_id+'/'+pin.terminal_id,'1')
+    return ids.map(p=>p.pane_id)
+  })
+  await connect(page)
+  const rows=()=>page.locator('.hd-list [data-pane-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.paneId))
+  assert.deepEqual(await rows(),previous)
+  await button(page,'管理会话 '+previous[0]).click()
+  assert(await page.getByLabel('置顶会话').isChecked())
+  await button(page,'取消').click()
+  await button(page,'新建项目').click()
+  const name=page.getByLabel('项目名称',{exact:true})
+  await name.fill(' 未分组 ')
+  assert(await button(page,'创建').isDisabled())
+  await name.fill('调研')
+  await button(page,'创建').click()
+  await button(page,'项目 调研').click()
+  await dragSession(page,pane(page,1),button(page,'项目 调研'))
+  assert.equal(await button(page,'项目 调研').getAttribute('aria-expanded'),'true')
+  assert.deepEqual(await rows(),[previous[2],previous[0],previous[1],previous[3]])
+  await page.reload()
+  await connect(page)
+  assert.deepEqual(await rows(),[previous[2],previous[0],previous[1],previous[3]])
+  await page.evaluate(()=>{
+    const key='herdr.servers.v1'
+    const config=JSON.parse(localStorage.getItem(key))
+    config.profiles[0].id=config.selected='another-profile'
+    localStorage.setItem(key,JSON.stringify(config))
+  })
+  await page.reload()
+  await connect(page)
+  assert.equal(await button(page,'项目 调研').count(),0)
+  assert.deepEqual(await rows(),['w4:p1','w4:p2','w4:p3','w4:p4'])
+}
+
+async function sessionProjects(page) {
+  // The two AGY panes share a title and a timestamp. Pane 4 has no known
+  // activity time. Neither local pinning nor a manual sort may break the tie.
+  const seedTimes=()=>page.evaluate(()=>{
+    const t=Math.floor(Date.now()/1000)*1000-600000
+    qa.panes[0].updatedAt=t
+    qa.panes[1].updatedAt=qa.panes[2].updatedAt=t+500000
+    delete qa.panes[3].updatedAt
+  })
+  await seedTimes()
+  await connect(page)
+  const click=name=>button(page,name).click()
+  const group=name=>button(page,'项目 '+name)
+  const grip=n=>page.locator('.hd-option').filter({has:pane(page,n)}).locator('button.hd-grip')
+  const search=page.getByLabel('搜索会话')
+  const projectName=page.getByLabel('项目名称',{exact:true})
+  const project=page.getByLabel('所属项目',{exact:true})
+  const visible=()=>page.locator('.hd-list button[data-pane-id]:visible').evaluateAll(rows=>rows.map(r=>r.dataset.paneId))
+  async function recent(...ids) {
+    assert.equal(await page.locator('.hd-project-head,.hd-list .hd-grip').count(),0)
+    assert.deepEqual(await visible(),ids.map(n=>'w4:p'+n))
+  }
+  async function members(name,...ids) {
+    const actual=await group(name).evaluate(button=>{
+      const ids=[]
+      let row=button.closest('.hd-project-head').nextElementSibling
+      while(row && !row.matches('.hd-project-head')){
+        if(row.matches('.hd-option'))ids.push(row.querySelector('[data-pane-id]').dataset.paneId)
+        row=row.nextElementSibling
+      }
+      return ids.sort()
+    })
+    assert.deepEqual(actual,ids.map(n=>'w4:p'+n).sort(),name)
+  }
+  async function unchanged(text) {
+    assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
+    assert.equal(await draft(page).inputValue(),text)
+    for(const cmd of ['herdr_focus','herdr_send','herdr_key','herdr_rename','herdr_finish','herdr_launch'])
+      assert.equal((await calls(page,cmd)).length,0,cmd)
+  }
+  await members('未分组',1,2,3,4)
+  assert(await button(page,'待定').isDisabled())
+  await grip(3).press('ArrowUp')
+  await click('管理会话 w4:p4')
+  await page.getByLabel('置顶会话').check()
+  await click('保存')
+  const projectOrder=['w4:p4','w4:p1','w4:p3','w4:p2']
+  assert.deepEqual(await visible(),projectOrder)
+  const text='切换视图与跨项目拖动时保留的草稿'
+  await draft(page).fill(text)
+  await click('最近更新')
+  await recent(2,3,1,4)
+  await click('管理会话 w4:p4')
+  assert(!await page.getByLabel('置顶会话').isVisible())
+  await click('取消')
+  await page.evaluate(()=>{qa.panes[2].updatedAt=qa.panes[1].updatedAt+1})
+  await click('刷新列表')
+  await page.waitForFunction(()=>document.querySelector('.hd-list [data-pane-id]')?.dataset.paneId==='w4:p3')
+  await recent(3,2,1,4)
+  await unchanged(text)
+  await click('项目视图')
+  assert.deepEqual(await visible(),projectOrder)
+  await click('管理会话 w4:p4')
+  assert(await page.getByLabel('置顶会话').isChecked())
+  await click('取消')
+  for(const name of ['实验','审阅']){
+    await click('新建项目')
+    await projectName.fill(name)
+    await click('创建')
+    await group(name).waitFor()
+  }
+  await click('管理会话 w4:p1')
+  await project.selectOption({label:'实验'})
+  await click('保存')
+  await members('实验',1)
+  // Identically titled AGY sessions must remain distinct. Exercise both the
+  // whole row and the grip, including a cancelled cross-project gesture.
+  await dragSession(page,pane(page,2),group('审阅'))
+  await members('审阅',2)
+  await dragSession(page,grip(3),pane(page,1),true)
+  await members('未分组',3,4)
+  await dragSession(page,grip(3),pane(page,1))
+  await members('实验',1,3)
+  await members('未分组',4)
+  await unchanged(text)
+  await click('管理项目 实验')
+  assert.equal(await projectName.inputValue(),'实验')
+  await projectName.fill('模型验证')
+  await click('保存')
+  await members('模型验证',1,3)
+  assert.equal(await group('实验').count(),0)
+  await snapshot(page,'session-projects')
+
+  await group('审阅').click()
+  assert.equal(await group('审阅').getAttribute('aria-expanded'),'false')
+  assert(!await pane(page,2).isVisible())
+  await search.fill('清理数据集')
+  assert.deepEqual((await visible()).sort(),['w4:p2','w4:p3'])
+  await search.fill('')
+  assert.equal(await group('审阅').getAttribute('aria-expanded'),'false')
+  assert(!await pane(page,2).isVisible())
+  // Even a member of a collapsed project is visible in the recent view.
+  await click('最近更新')
+  await recent(3,2,1,4)
+  await unchanged(text)
+  await snapshot(page,'session-recent')
+  await page.reload()
+  await seedTimes()
+  await connect(page)
+  await recent(2,3,1,4)
+  await click('项目视图')
+  await members('模型验证',1,3)
+  assert.equal(await group('审阅').getAttribute('aria-expanded'),'false')
+  await group('审阅').click()
+  await members('审阅',2)
+  await click('管理会话 w4:p1')
+  assert.equal(await project.locator('option:checked').innerText(),'模型验证')
+  await click('取消')
+  await draft(page).fill('解散项目不关闭会话')
+  await click('管理项目 模型验证')
+  await click('解散项目')
+  await button(page,'确认解散').waitFor()
+  await snapshot(page,'session-project-dissolve')
+  await click('确认解散')
+  assert.equal(await group('模型验证').count(),0)
+  await members('未分组',1,3,4)
+  await members('审阅',2)
+  await click('最近更新')
+  await recent(2,3,1,4)
+  await unchanged('解散项目不关闭会话')
+}
+
 async function sessionOrder(page) {
   await connect(page)
   const grip=n=>page.locator('.hd-option').filter({has:pane(page,n)}).locator('button.hd-grip')
@@ -1432,15 +1614,7 @@ async function sessionOrder(page) {
     assert.deepEqual(actual,ids.map(n=>'w4:p'+n))
     assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
   }
-  async function drag(source,n,cancel=false) {
-    const from=await source.boundingBox(), to=await pane(page,n).boundingBox()
-    const x=from.x+from.width/2
-    await page.mouse.move(x,from.y+from.height/2)
-    await page.mouse.down()
-    await page.mouse.move(x,to.y+to.height/2,{steps:8})
-    if(cancel)await page.keyboard.press('Escape')
-    await page.mouse.up()
-  }
+  const drag=(source,n,cancel)=>dragSession(page,source,pane(page,n),cancel)
   async function pin(n) {
     await button(page,'管理会话 w4:p'+n).click()
     await page.getByLabel('置顶会话').check()
@@ -1549,7 +1723,8 @@ async function main() {
       ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
-      ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['sidebar-size',sidebarSize],
+      ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['session-projects',sessionProjects],
+      ['project-upgrade',projectUpgrade],['sidebar-size',sidebarSize],
       ['reading-width',readingWidth],['reading-position',readingPosition],['appearance',appearance],
       ['app-updates',appUpdates],['quota',accountQuota],['quota-timer',quotaTimer],
     ]

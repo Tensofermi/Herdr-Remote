@@ -1,0 +1,85 @@
+/* Use the existing heading row so switching views never moves the search box. */
+.hd-drawer .hd-list-tools {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:4px 6px; margin:0 2px 6px; flex:none;
+}
+.hd-drawer .hd-list-tools h2 {
+  display:flex; align-items:center; padding:0; margin:0 0 0 3px; gap:5px;
+  font-size:clamp(12px,var(--side-meta),14px); white-space:nowrap;
+}
+.hd-drawer .hd-list-tools h2 span { margin:0; font-variant-numeric:tabular-nums; }
+.hd-views {
+  margin-left:auto; display:flex; align-items:center; gap:1px; border-radius:10px;
+  padding:2px; background:var(--c-hover); color:var(--c-muted);
+}
+.hd-drawer .hd-views button {
+  white-space:nowrap; font-size:clamp(12px,var(--side-meta),14px); font-weight:550;
+  padding:0 8px; min-height:29px; border-radius:8px; line-height:1.2;
+}
+.hd-drawer .hd-views button[aria-pressed=true] {
+  background:var(--c-bg); color:var(--accent-text); box-shadow:0 1px 3px #0001;
+}
+.hd-drawer .hd-views button:disabled { opacity:.5; }
+.hd-session .hd-drawer .hd-views button { min-height:36px; padding:0 7px; }
+.desktop .hd-drawer .hs-actions { margin-bottom:13px; }
+.hd-session .hd-drawer .hs-actions { margin-bottom:12px; }
+
+.hd-list button.hd-create-project, .hd-list .hd-project-head button {
+  display:flex; flex-direction:row; align-items:center; justify-content:flex-start;
+  width:auto; min-height:36px; gap:7px; margin:0; border-radius:9px; padding:0 8px;
+  font-size:var(--side-tool); color:var(--c-ink);
+}
+.hd-list button.hd-create-project {
+  color:var(--accent-text); margin:0 0 2px 3px; font-weight:550; gap:8px;
+}
+.hd-project-head {
+  display:flex; align-items:center; border-radius:9px; margin-bottom:3px;
+  background:color-mix(in srgb,var(--c-line) 36%,transparent);
+}
+.hd-list .hd-option + .hd-project-head { margin-top:8px; }
+.hd-list .hd-project-head button:first-child { flex:1; min-width:0; text-align:left; }
+.hd-list .hd-project-head button:disabled { opacity:1; }
+.hd-list .hd-project-head button + button {
+  flex:none; color:var(--c-muted); width:38px; padding:0; justify-content:center;
+}
+.hd-session .hd-list :is(.hd-project-head button,button.hd-create-project) { min-height:42px; }
+.hd-project-head svg { flex:none; color:var(--c-muted); }
+.hd-project-head [aria-expanded=true] .hd-chevron { transform:rotate(90deg); }
+.hd-project-head strong { font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.hd-project-head i { width:6px; height:6px; background:var(--accent-fill); border-radius:50%; flex:none; }
+.hd-project-head span { font-size:var(--side-meta); color:var(--c-muted); font-variant-numeric:tabular-nums; }
+.hd-list.hd-sorting .hd-lifted { opacity:.65; pointer-events:none; }
+.hd-list.hd-sorting .hd-drop-target {
+  background:var(--accent-soft); outline:2px solid var(--accent-text); outline-offset:-2px;
+}
+.hd-drawer .hd-recent button[data-pane-id] { padding-left:10px; }
+.hd-recent .hd-name:has(time) { display:flex; align-items:baseline; gap:6px; }
+.hd-recent .hd-name > span { overflow:hidden; text-overflow:ellipsis; }
+.hd-recent time {
+  flex:none; margin-left:auto; font-size:var(--side-meta); color:var(--c-muted);
+  font-variant-numeric:tabular-nums; font-weight:400;
+}
+.hd-edit .hd-project-select {
+  display:block; width:100%; min-width:0; text-overflow:ellipsis; padding:9px 10px;
+  background:var(--c-code); border:1px solid var(--c-line); margin-top:6px; border-radius:10px;
+}
+
+dialog.hd-project-dialog:not([open]) { display:none; }
+dialog.hd-edit.hd-project-dialog[open] {
+  display:block; margin:auto; padding:0; width:min(360px,calc(100vw - 28px));
+  background:var(--c-bg); color:var(--c-ink); border:0; border-radius:18px;
+  box-shadow:0 16px 50px #0002; max-height:90dvh; overflow:auto;
+}
+.hd-project-dialog::backdrop { background:#10162055; }
+.hd-edit.hd-project-dialog form {
+  width:100%; margin:0; padding:18px 20px 20px; max-height:none; border:none; box-shadow:none;
+}
+.hd-project-dialog :is(header,footer) { display:flex; align-items:center; gap:8px; }
+.hd-project-dialog header { font-size:17px; }
+.hd-edit.hd-project-dialog header button { margin-left:auto; padding:0; width:34px; color:var(--c-muted); }
+.hd-project-dialog p { margin:14px 0; overflow-wrap:anywhere; line-height:1.6; }
+.hd-project-dialog small { display:block; font-size:13px; color:var(--c-muted); margin-top:-6px; }
+.hd-project-dialog footer { margin-top:20px; justify-content:flex-end; flex-wrap:wrap; }
+.hd-edit.hd-project-dialog footer button { padding:0 14px; min-height:38px; }
+.hd-edit.hd-project-dialog .hd-dissolve { color:var(--danger); margin-right:auto; padding:0; }
+.hd-edit.hd-project-dialog button[type=submit].hd-dissolve { background:var(--danger); color:white; margin:0; padding:0 12px; }

@@ -70,6 +70,70 @@ class IdentityTests(unittest.TestCase):
         self.write(project / (sid + ".jsonl"), dict(sessionId=sid, type="user", cwd=str(self.cwd),
                                                     message=dict(role="user", content="msg-" + sid[0])))
 
+    def listed(self):
+        manager = load("herdr_manage")
+        manager.identity = vars(self.i)
+        # Never trust a timestamp supplied by the Herdr snapshot.
+        row = dict(self.pane, tab_id="w1:t1", agent_status="working", updatedAt=42)
+        manager.snapshot = lambda: {"tabs": [], "panes": [row]}
+        manager.checked_info = lambda pane: self.group
+        return manager.panes("device")["result"]["panes"][0]
+
+    def test_claude_update_needs_a_bound_session_and_safe_log(self):
+        self.configure("claude", "Custom Project")
+        self.transcript(A)
+        self.assertNotIn("updatedAt", self.listed())
+        self.register(A)
+        path = self.i.Claude.project(self.home, self.cwd) / (A + ".jsonl")
+        os.utime(path, ns=(0, 1_800_000_000_123_456_789))
+        bound = self.current()
+        row = self.listed()
+        self.assertEqual(row["updatedAt"], 1_800_000_000_123)
+        self.assertEqual(row["binding"], bound["binding"])
+        self.assertNotIn("updatedAt", bound)
+        target = path.rename(self.home / "other")
+        for link in (None, os.symlink, os.link):
+            if link:
+                link(target, path)
+            row = self.listed()
+            self.assertNotIn("updatedAt", row)
+            self.assertEqual(row["binding"], bound["binding"])
+            if link:
+                path.unlink()
+
+    def test_agy_update_uses_the_locked_transcript_not_the_lock_or_other_log(self):
+        self.configure("agy", "Gemini")
+        for index, sid in enumerate((A, B)):
+            path = self.i.Agy.transcript(self.i.AGY, sid)
+            self.write(path, {})
+            os.utime(path, ns=(0, 1_800_000_000_123_000_000 + index * 1_000_000))
+        folder = self.i.AGY / "presence"
+        folder.mkdir()
+        with (folder / (A + ".lock")).open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.listed()["updatedAt"], 1_800_000_000_123)
+        self.assertNotIn("updatedAt", self.listed())
+
+    def test_codex_update_tracks_confirmed_rollout_only_without_reopening_state(self):
+        self.make_codex()
+        log = self.i.CODEX / "sessions" / ("rollout-" + A + ".jsonl")
+        os.utime(log, ns=(0, 1_800_000_000_123_000_000))
+        with mock.patch.object(self.i, "database", wraps=self.i.database) as database:
+            row = self.listed()
+            database.assert_called_once_with(self.i.CODEX / "state_5.sqlite")
+        self.assertEqual(row["updatedAt"], 1_800_000_000_123)
+        self.assertNotIn("rollout", json.dumps(row))
+        self.i.visible_matches.return_value = {A, B}
+        self.assertNotIn("updatedAt", self.listed())
+        self.i.visible_matches.return_value = {A}
+        outside = log.rename(self.home / log.name)
+        with contextlib.closing(sqlite3.connect(self.i.CODEX / "state_5.sqlite")) as db:
+            db.execute("UPDATE threads SET rollout_path=? WHERE id=?", (str(outside), A))
+            db.commit()
+        changed = self.listed()
+        self.assertNotIn("updatedAt", changed)
+        self.assertEqual(changed["binding"], row["binding"])
+
     def test_unavailable_workspace_is_distinct_from_empty_history(self):
         self.assertEqual(self.c.catalog_reply("cc"), {"sessions": [], "warning": "workspace_unavailable"})
         self.configure("claude", "Claude")

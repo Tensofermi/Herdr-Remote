@@ -236,12 +236,12 @@ def panes(device):
     snap = snapshot()
     marked = {t["tab_id"] for t in snap["tabs"] if LABEL.fullmatch(t.get("label", ""))}
     for p in snap["panes"]:
-        for field in ("managed", "can_close", "launchState", "requestId", "sessionId",
+        for field in ("managed", "can_close", "launchState", "requestId", "sessionId", "updatedAt",
                       "binding", "processBinding", "identityReason", "shell", "shell_ready", "close_reason"):
             p.pop(field, None)
         try:
             info = checked_info(p)
-            current = identity["resolve"](p, info, diagnostic=p)
+            current = identity["resolve"](p, info, diagnostic=p, listing=True)
             binding_fields(p, current)
             if not p.get("agent"):
                 p.update(shell_panel(snap, p, info))

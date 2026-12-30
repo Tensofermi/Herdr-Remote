@@ -334,7 +334,7 @@ def verified_writer(pid, sid, rollout, peers=None):
     return bool(connected and opened and held and start(pid) == ticks)
 
 
-def codex_id(proc, pane, ticks, explicit):
+def codex_id(proc, pane, ticks, explicit, rollouts=None):
     """Return the confirmed ID and every plausible reservation.
     A launch argument alone does not survive an in-process /resume.
     """
@@ -349,7 +349,8 @@ def codex_id(proc, pane, ticks, explicit):
         return None, explicit
     title = (pane.get("terminal_title_stripped") or "").strip().casefold()
     born = time.time() - float(Path("/proc/uptime").read_text().split()[0]) + int(ticks) / os.sysconf("SC_CLK_TCK")
-    named, exact, launched, ids = set(), set(), set(), {}
+    named, exact, launched = set(), set(), set()
+    ids = {} if rollouts is None else rollouts
     for sid, name, fallback, created, rollout in rows:
         if not UUID.fullmatch(sid):
             continue
@@ -521,7 +522,31 @@ def shell_status(pane, info, rpc):
     return status
 
 
-def identify(pane, group):
+def attach_update(pane, sid, cwd, rollouts):
+    """Display-only mtime for the confirmed session. Never consult it to
+    resolve identity or include it in before/after history comparisons.
+    """
+    try:
+        if pane["agent"] == Codex.AGENT:
+            path = Path(rollouts[sid])
+            if ".." in path.parts or not Codex.rollout(CODEX, path, sid):
+                return
+        elif pane["agent"] == Claude.AGENT:
+            if not Path(cwd).is_absolute():
+                return
+            path = Claude.project(HOME, cwd) / (sid + ".jsonl")
+        elif pane["agent"] == Agy.AGENT:
+            path = Agy.transcript(AGY, sid)
+        else:
+            return
+        updated = regular(path).st_mtime_ns // 1_000_000
+        if 0 < updated <= 253_402_300_799_999:
+            pane["updatedAt"] = updated
+    except ERRORS + (RuntimeError,):
+        pass  # Missing, unsafe or replaced log. The original binding is still authoritative.
+
+
+def identify(pane, group, *, listing=False):
     """Return (binding or None, reserved session IDs). Ambiguous evidence
     never grants write access. A newly started process without any current
     session can still receive its first message, with a process-only binding.
@@ -539,6 +564,7 @@ def identify(pane, group):
         raise ValueError("agent changed directory")
     ticks = start(pid)
     explicit = requested(agent, proc.get("argv") or [])
+    rollouts = {}  # Reuse the existing state query, never scan sessions for an ID.
     if agent == Claude.AGENT:
         sid = claude_id(pid, cwd, ticks)
         reserved = {sid} if sid else explicit
@@ -547,21 +573,23 @@ def identify(pane, group):
         sid = next(iter(locks)) if len(locks) == 1 else None
         reserved = locks or explicit
     else:
-        sid, reserved = codex_id(proc, pane, ticks, explicit)
+        sid, reserved = codex_id(proc, pane, ticks, explicit, rollouts)
     if start(pid) != ticks:
         raise ValueError("process changed")
     if not sid and reserved:
         return None, reserved
     process = digest(pane["pane_id"], pane["terminal_id"], group["shell_pid"], agent, pid, ticks, cwd)
+    if listing and sid:
+        attach_update(pane, sid, cwd, rollouts)
     return {"binding": digest(process, sid) if sid else process, "processBinding": process,
             "sid": sid, "pid": pid, "cwd": cwd}, reserved
 
 
-def resolve(pane, group, diagnostic=None):
+def resolve(pane, group, diagnostic=None, *, listing=False):
     # Export only fixed messages. SQLite exceptions, argv, /proc and paths
     # can contain private data and must not be sent to the UI.
     try:
-        current, _ = identify(pane, group)
+        current, _ = identify(pane, group, listing=listing)
         if current:
             return current
         reason = "暂时无法唯一确定当前会话"

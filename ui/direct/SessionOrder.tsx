@@ -1,76 +1,87 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointer } from 'react';
+import { useLayoutEffect, useRef, type PointerEvent as ReactPointer } from 'react';
 import { GripVertical } from 'lucide-react';
-import { scope } from './profiles';
+import { terminalKey as key, type Projects } from './SessionProjects';
 import { pinned } from './SessionNames';
 import type { Pane } from './agentStatus';
 
-// Like pins, ordering belongs to a terminal in a local connection profile.
-// Never change the server list, the active pane, or the identity used for input.
-const key = (p: Pane) => JSON.stringify([p.pane_id, p.terminal_id]);
-
-function readOrder(storage: string): string[] {
-  try {
-    const ids = JSON.parse(localStorage.getItem(storage) || '[]');
-    if (Array.isArray(ids) && ids.every(id => typeof id === 'string')) return ids;
-  } catch { /* Fall back to Herdr order if local preferences are unreadable. */ }
-  return [];
-}
-
 export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () => boolean,
-  notice: (message: string) => void) {
-  const storage = 'herdr.order.' + scope();
-  const [saved, setSaved] = useState(() => readOrder(storage));
+  notice: (message: string) => void, projects: Projects) {
   const drag = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
-  const rank = new Map(saved.map((id, i) => [id, i]));
-  const rows = panes.map(p => ({p, pin: pinned(p), rank: rank.get(key(p)) ?? saved.length}));
-  rows.sort((a,b) => Number(b.pin) - Number(a.pin) || a.rank - b.rank);
-  const split = rows.filter(row => row.pin).length;
-  const signature = JSON.stringify(rows.map(({p,pin}) => [key(p), pin, p.binding]));
-  // Status-only polls are harmless. If the group or identity changes mid-drag,
-  // discard the preview instead of applying an old index to a different pane.
-  useLayoutEffect(() => () => drag.current?.(), [signature, disabled, storage]);
+  const {grouped, groups} = projects;
+  const lookup = new Map(groups.map(g=>[g.id,g]));
+  const rows = panes.map(p => {
+    const position = projects.position(p);
+    const group = lookup.get(position?.group ?? '')!;
+    return {p, group, pin:grouped && pinned(p), rank:position?.rank ?? group.members.length};
+  });
+  // Stable sorting preserves server order on ties. Never use pins or saved
+  // ranks in the recent view, even when both update times are unknown.
+  if (grouped) rows.sort((a,b) => Number(b.pin) - Number(a.pin) || a.rank - b.rank);
+  else rows.sort((a,b) => (b.p.updatedAt ?? 0) - (a.p.updatedAt ?? 0));
+  const pinnedCount = rows.filter(row=>row.pin).length;
 
-  function move(from: number, to: number) {
-    if (disabled || !isCurrent() || storage !== 'herdr.order.' + scope() || from === to ||
-        !rows[to] || rows[from].pin !== rows[to].pin) return;
-    const ids = rows.map(({p}) => key(p));
-    ids.splice(to, 0, ...ids.splice(from, 1));
-    try {
-      localStorage.setItem(storage, JSON.stringify(ids));
-      setSaved(ids);
-    } catch { notice('无法保存会话顺序，请检查本机存储空间。'); }
+  const signature = JSON.stringify([grouped, groups.map(g=>[g.id,g.collapsed]),
+    rows.map(({p,pin,group}) => [key(p), pin, p.binding, group.id])]);
+  // Discard an in-progress gesture if a refresh replaced its source or target.
+  useLayoutEffect(() => () => drag.current?.(), [signature, disabled]);
+
+  function move(from: number, destination: string, target?: number) {
+    if (!grouped || disabled || !isCurrent() || target === from) return;
+    const source = rows[from];
+    const members = rows.filter(r => r.group.id === destination && r !== source);
+    const sameGroup = source.group.id === destination;
+    if (target === undefined && sameGroup) return;
+    const ids = members.map(({p})=>key(p));
+    let at = ids.length;
+    if (target !== undefined) {
+      const row = rows[target];
+      if (row.pin !== source.pin) {
+        // Dragging over the other pin class stops at the boundary.
+        at = members.filter(r=>r.pin).length;
+      } else {
+        at = members.indexOf(row) + Number(sameGroup && from < target);
+      }
+    }
+    ids.splice(at, 0, key(source.p));
+    projects.move(source.p, destination, ids);
   }
 
   function controls(from: number, title: string) {
-    const [first, last] = from < split ? [0, split-1] : [split, rows.length-1];
-    const locked = disabled || first === last;
+    if (!grouped) return {};
+    const row = rows[from];
+    const locked = disabled || (groups.length === 1 && (row.pin ? pinnedCount : rows.length - pinnedCount) === 1);
     function start(e: ReactPointer<HTMLDivElement>) {
       if (drag.current || !e.isPrimary || e.button !== 0) return;
-      suppressClick.current = false;
       if (locked) return;
       const button = (e.target as Element).closest('button');
       if (!button || (!button.matches('.hd-grip') &&
           !(e.pointerType === 'mouse' && button.matches('[data-pane-id]')))) return;
       const list = e.currentTarget.parentElement!;
-      const nodes = [...list.querySelectorAll<HTMLElement>('.hd-option')];
-      if (nodes[from] !== e.currentTarget) return;
-      drag.current = track(e.nativeEvent, button, list, nodes, from, first, last, (to, moved) => {
+      // Collapsed projects still expose a drop target, but none of their rows.
+      const nodes = [...list.querySelectorAll<HTMLElement>('[data-project]')];
+      const at = nodes.indexOf(e.currentTarget);
+      if (at < 0) return;
+      drag.current = track(e.nativeEvent, button, list, nodes, at, (to, moved) => {
         drag.current = null;
         suppressClick.current = moved;
-        move(from, to);
+        if (!moved || to === at) return;
+        const {project, orderIndex} = nodes[to].dataset;
+        move(from, project!, orderIndex === undefined ? undefined : Number(orderIndex));
       });
     }
     const grip = <button type="button" className="hd-grip" disabled={locked}
       aria-label={'调整会话顺序 ' + title + ' ' + rows[from].p.pane_id} aria-keyshortcuts="ArrowUp ArrowDown"
-      title="拖动排序，也可用上下方向键" onContextMenu={e=>e.preventDefault()}
-      onClick={() => notice('按住六点手柄上下拖动，或使用方向键。在置顶和普通会话内分别排序。')}
+      title="拖到项目名上分组，或用上下方向键排序" onContextMenu={e=>e.preventDefault()}
+      onClick={() => notice('按住六点手柄拖到项目名上分组，或在组内上下拖动排序。')}
       onKeyDown={e=>{
         if (drag.current || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
         e.preventDefault();
-        const to = from + (e.key === 'ArrowUp' ? -1 : 1);
-        if (to < first || to > last) return;
-        move(from, to);
+        const step = e.key === 'ArrowUp' ? -1 : 1;
+        let next = from + step;
+        while (rows[next] && rows[next].group !== row.group) next += step;
+        if (rows[next]?.pin !== row.pin) return;
+        move(from, row.group.id, next);
         const handle = e.currentTarget;
         requestAnimationFrame(() => {
           if (document.activeElement === document.body) handle.focus({preventScroll:true});
@@ -89,15 +100,17 @@ export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () 
     }
     suppressClick.current = false;
   }
-  return {rows: rows.map((row,index) => ({...row,index})), controls, ignoreDragClick};
+  const resetClick = () => { suppressClick.current = false; };
+  return {rows: rows.map((row,index) => ({...row,index})), controls, ignoreDragClick, resetClick};
 }
 
 // Keep the captured button in place in the DOM until release. Only the preview
 // moves, so a cancelled gesture never needs to undo a write or restore focus.
 function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HTMLElement[],
-  from: number, first: number, last: number, done: (to: number, moved: boolean) => void) {
+  from: number, done: (to: number, moved: boolean) => void) {
   const id = down.pointerId;
   const source = nodes[from];
+  const last = nodes.length - 1;
   const bounds = list.getBoundingClientRect();
   const boxes = nodes.map(n => n.getBoundingClientRect());
   const initial = list.scrollTop;
@@ -107,22 +120,14 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
 
   function preview() {
     const delta = y - down.clientY + list.scrollTop - initial;
-    const top = Math.max(boxes[first].top, Math.min(boxes[last].bottom - boxes[from].height,
+    const top = Math.max(boxes[0].top, Math.min(boxes[last].bottom - boxes[from].height,
       boxes[from].top + delta));
     source.style.transform = 'translateY(' + (top - boxes[from].top) + 'px)';
-    const center = top + boxes[from].height / 2;
-    let next = from;
-    while (next > first && center < boxes[next].top) next--;
-    while (next < last && center > boxes[next].bottom) next++;
-    if (next === to) return;
-    to = next;
-    const gap = boxes[first+1].top - boxes[first].bottom;
-    const shift = boxes[from].height + gap;
-    for (let i = first; i <= last; i++) {
-      if (i === from) continue;
-      const offset = i >= to && i < from ? shift : i <= to && i > from ? -shift : 0;
-      nodes[i].style.transform = offset ? 'translateY(' + offset + 'px)' : '';
-    }
+    const cursor = y + list.scrollTop - initial;
+    const next = boxes.findIndex(box => cursor <= box.bottom);
+    nodes[to].classList.remove('hd-drop-target');
+    to = next < 0 ? last : next;
+    if (to !== from) nodes[to].classList.add('hd-drop-target');
   }
 
   function scroll() {
@@ -131,7 +136,7 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
     const speed = Math.min(0, y - bounds.top - edge) + Math.max(0, y - bounds.bottom + edge);
     if (!speed) return;
     const before = list.scrollTop;
-    const limit = initial + (speed < 0 ? boxes[first].top - bounds.top : boxes[last].bottom - bounds.bottom);
+    const limit = initial + (speed < 0 ? boxes[0].top - bounds.top : boxes[last].bottom - bounds.bottom);
     if (speed < 0 ? before <= limit : before >= limit) return;
     const step = Math.sign(speed) * Math.min(12, Math.ceil(Math.abs(speed) / 3));
     list.scrollTop = speed < 0 ? Math.max(limit, before + step) : Math.min(limit, before + step);
@@ -159,7 +164,8 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
     if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
     list.classList.remove('hd-sorting');
     source.classList.remove('hd-lifted');
-    if (moved) for (const node of nodes) node.style.transform = '';
+    nodes[to].classList.remove('hd-drop-target');
+    source.style.transform = '';
     done(commit ? to : from, moved);
   }
   const cancel = () => finish(false);

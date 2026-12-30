@@ -1133,16 +1133,37 @@ async function shells({page,drawer,feed,role,tap,show,select,input,read,shot,vie
   ok('mobile-launched agent leaves a usable, closable shell without inheriting old text or photos')
 }
 
-async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
-  const viewport=page.viewportSize()
-  const prefs=await page.evaluate(()=>{
+async function dragByTouch(cdp,source,target,end='touchEnd') {
+  await source.scrollIntoViewIfNeeded()
+  await target.scrollIntoViewIfNeeded()
+  for(const control of [source,target])assert(await control.evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))
+  }),'both ends of a touch drag must be visible')
+  const a=await source.boundingBox(), b=await target.boundingBox()
+  const x=a.x+a.width/2, y=a.y+a.height/2
+  for(let i=0;i<=8;i++){
+    await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
+      touchPoints:[{x:x+(b.x+b.width/2-x)*i/8,y:y+(b.y+b.height/2-y)*i/8}]})
+  }
+  await cdp.send('Input.dispatchTouchEvent',{type:end,touchPoints:[]})
+}
+
+function swapSidebarPrefs(page,restore={}) {
+  return page.evaluate(restore=>{
     const saved={}
-    for(const key of Object.keys(localStorage))if(/^herdr\.(pin|order)\./.test(key)){
+    for(const key of Object.keys(localStorage))if(/^herdr\.(pin|order|projects)\./.test(key)){
       saved[key]=localStorage[key]
       localStorage.removeItem(key)
     }
+    Object.assign(localStorage,restore)
     return saved
-  })
+  },restore)
+}
+
+async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
+  const viewport=page.viewportSize()
+  const prefs=await swapSidebarPrefs(page)
   const rows=drawer.locator('button[data-pane-id]')
   const list=drawer.locator('.hd-list')
   const order=()=>rows.evaluateAll(nodes=>nodes.map(el=>el.dataset.paneId))
@@ -1153,20 +1174,15 @@ async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
     await drawer.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
   }
   const drag=async(from,to,end='touchEnd')=>{
-    const grips=list.locator('button.hd-grip')
-    const a=await grips.nth(from).boundingBox(), b=await grips.nth(to).boundingBox()
-    const x=a.x+a.width/2, y=a.y+a.height/2
-    for(let i=0;i<=8;i++){
-      await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
-        touchPoints:[{x,y:y+(b.y+b.height/2-y)*i/8}]})
-    }
-    await cdp.send('Input.dispatchTouchEvent',{type:end,touchPoints:[]})
+    const grips=list.locator('.hd-option button.hd-grip')
+    await dragByTouch(cdp,grips.nth(from),grips.nth(to),end)
     assert(await drawer.isVisible())
-    assert.equal(await list.locator('[aria-current=true]').getAttribute('data-pane-id'),codex.pane_id)
+    assert.equal(await list.locator('[data-pane-id][aria-current=true]').getAttribute('data-pane-id'),codex.pane_id)
   }
   try {
-    await page.setViewportSize({width:390,height:844})
+    await page.setViewportSize({width:390,height:940})
     await connect()
+    await drawer.getByRole('button',{name:'项目 未分组',exact:true}).waitFor()
     for(const p of [agy2,claude]){
       await tap('管理会话 '+p.pane_id)
       await drawer.getByLabel('置顶会话').check()
@@ -1198,10 +1214,122 @@ async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
     assert.deepEqual(await order(),expected)
     ok('touch reorder inside pinned and regular groups, cancellation, reload, search and native list scrolling')
   } finally {
-    await page.evaluate(saved=>{
-      for(const key of Object.keys(localStorage))if(/^herdr\.(pin|order)\./.test(key))localStorage.removeItem(key)
-      Object.assign(localStorage,saved)
-    },prefs)
+    await swapSidebarPrefs(page,prefs)
+    await page.setViewportSize(viewport)
+  }
+}
+
+async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok}) {
+  const viewport=page.viewportSize()
+  const saved=await swapSidebarPrefs(page)
+  const list=drawer.locator('.hd-list')
+  const rows=list.locator('button[data-pane-id]')
+  const order=()=>rows.evaluateAll(nodes=>nodes.map(node=>node.dataset.paneId))
+  const name='移动端评测'
+  const project=role('项目 '+name), ungrouped=role('项目 未分组')
+  const field=page.getByRole('textbox',{name:'项目名称',exact:true})
+  const item=list.locator('.hd-option').filter({has:page.locator('[data-pane-id="'+agy1.pane_id+'"]')})
+  const members=heading=>heading.evaluate(button=>{
+    const ids=[]
+    let node=button.closest('.hd-project-head').nextElementSibling
+    while(node&&!node.matches('.hd-project-head')){
+      if(node.matches('.hd-option'))ids.push(node.querySelector('[data-pane-id]').dataset.paneId)
+      node=node.nextElementSibling
+    }
+    return ids
+  })
+  const connect=async()=>{
+    await page.reload({waitUntil:'domcontentloaded'})
+    await page.evaluate(()=>{
+      const now=Date.now()
+      // The pinned AGY ties Codex. The project member has no timestamp.
+      const [cx,,pinned,latest,cc]=window.testFixtures.panes
+      cx.updatedAt=pinned.updatedAt=now-800
+      latest.updatedAt=now
+      cc.updatedAt=now-1200
+    })
+    await tap('连接默认会话')
+    await rows.first().waitFor()
+    await drawer.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
+  }
+  const drag=async(heading,end)=>{
+    await dragByTouch(cdp,item.locator('button.hd-grip'),heading,end)
+    assert(await drawer.isVisible())
+    assert.equal(await list.locator('[data-pane-id][aria-current=true]').getAttribute('data-pane-id'),codex.pane_id)
+  }
+  const noActions=async()=>{
+    const state=await read()
+    assert.equal(state.focus.length+state.sends.length+state.writes.length+state.renames.length+state.launches.length+state.finishes.length,0)
+    assert.deepEqual(state.errors,[])
+  }
+  try {
+    await page.setViewportSize({width:320,height:900})
+    await connect()
+    await ungrouped.waitFor()
+    assert(await role('待定').isDisabled())
+    assert(await role('最近更新').isVisible())
+    await tap('新建项目')
+    await field.fill(name)
+    assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
+    await field.waitFor({state:'hidden'})
+    assert(await drawer.isVisible(),'Back dismisses only the editor')
+    assert.equal(await project.count(),0)
+    await tap('新建项目')
+    await field.fill(name)
+    await tap('创建')
+    await project.waitFor()
+    await drag(project,'touchCancel')
+    assert((await members(ungrouped)).includes(agy1.pane_id),'cancel must keep the original group')
+    await drag(project)
+    assert.deepEqual(await members(project),[agy1.pane_id])
+    assert(!(await members(ungrouped)).includes(agy1.pane_id))
+    await view('projects-narrow',320,640)
+    assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    // Chromium suppresses the next synthetic tap during the fling window
+    // after a fast CDP touch drag. End the gesture before tapping its target.
+    await page.waitForTimeout(400)
+    await project.tap()
+    await item.waitFor({state:'hidden'})
+    assert.equal(await project.getAttribute('aria-expanded'),'false')
+    await noActions()
+
+    await connect()
+    await project.waitFor()
+    assert.equal(await project.getAttribute('aria-expanded'),'false','project view and collapse state survive reload')
+    assert(!await item.isVisible())
+    await tap('管理会话 '+agy2.pane_id)
+    await drawer.getByLabel('置顶会话').check()
+    await tap('保存')
+    assert.equal((await members(ungrouped))[0],agy2.pane_id)
+    await tap('最近更新')
+    await rows.nth(4).waitFor()
+    assert.deepEqual(await order(),[agy3,codex,agy2,claude,agy1].map(p=>p.pane_id),
+      'newest first, server order for ties and undated panes last, ignoring pins and collapsed projects')
+    assert.equal(await list.locator('.hd-project-head,.hd-grip').count(),0)
+    await view('recent-narrow',320,640)
+    await tap('管理会话 '+agy2.pane_id)
+    await drawer.getByLabel('本机备注').waitFor()
+    assert.equal(await drawer.getByLabel('置顶会话').count(),0)
+    await tap('取消')
+    await page.evaluate(()=>{window.testFixtures.panes[1].updatedAt=Date.now()})
+    await tap('刷新列表')
+    await page.waitForFunction(id=>document.querySelector('.hd-list [data-pane-id]')?.dataset.paneId===id,agy1.pane_id)
+    assert.deepEqual(await order(),[agy1,agy3,codex,agy2,claude].map(p=>p.pane_id))
+    await page.setViewportSize({width:320,height:900})
+    await tap('项目视图')
+    assert.equal(await project.getAttribute('aria-expanded'),'false')
+    assert.equal((await members(ungrouped))[0],agy2.pane_id)
+    await project.tap()
+    await item.waitFor()
+    assert.equal(await project.getAttribute('aria-expanded'),'true')
+    assert.deepEqual(await members(project),[agy1.pane_id])
+    await drag(ungrouped)
+    assert((await members(ungrouped)).includes(agy1.pane_id))
+    assert.deepEqual(await members(project),[])
+    await noActions()
+    ok('320px projects, Android Back, touch moves, persistent collapse, newest-first view independent of pins and projects')
+  } finally {
+    await swapSidebarPrefs(page,saved)
     await page.setViewportSize(viewport)
   }
 }
@@ -2021,6 +2149,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok})
     assert.deepEqual((await read()).errors,[])
     await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
+    assert.deepEqual((await read()).errors,[])
+    await sidebarProjects({page,drawer,cdp,role,tap,view,read,ok})
     assert.deepEqual((await read()).errors,[])
     await sidebarFont({page,drawer,role,tap,view,ok})
     assert.deepEqual((await read()).errors,[])

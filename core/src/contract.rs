@@ -1,5 +1,5 @@
 //! Validate SSH replies before they reach either WebView. Keep the original
-//! JSON (including new provider fields) except for broken optional names.
+//! JSON (including new provider fields) except for broken display metadata.
 //! Never include raw payloads or serde errors in error messages.
 //! These definitions generate ui/direct/wire.generated.ts for all clients.
 use crate::commands::{lower_hex, valid_name, valid_session_id, validate_target};
@@ -136,6 +136,8 @@ wire! {
         process_binding: Option<String>,
         #[serde(rename = "sessionId")]
         session_id: Option<String>,
+        #[serde(rename = "updatedAt")]
+        updated_at: Option<u64>, // Log mtime in Unix milliseconds, display only.
         #[serde(rename = "sharedName")]
         shared_name: Option<String>,
         #[serde(rename = "nameRevision")]
@@ -273,13 +275,41 @@ fn name_fields(name: Option<&str>, revision: Option<u32>) -> bool {
     }
 }
 
+fn pane_update(
+    at: u64,
+    session: Option<&str>,
+    binding: Option<&str>,
+    process: Option<&str>,
+) -> bool {
+    (1..=253_402_300_799_999).contains(&at)
+        && session.is_some()
+        && matches!((binding, process), (Some(a), Some(b)) if a != b)
+}
+
 // Only on a malformed list, retry validation without damaged display
 // metadata. Never repair identities or turn a bad list into an empty one.
-fn without_bad_names(payload: &str, path: &str) -> Option<String> {
+fn without_bad_metadata(payload: &str, path: &str) -> Option<String> {
     let mut data: serde_json::Value = serde_json::from_str(payload).ok()?;
     let mut changed = false;
     for row in data.pointer_mut(path)?.as_array_mut()? {
         let fields = row.as_object_mut()?;
+        if path == "/result/panes"
+            && fields.get("updatedAt").is_some_and(|at| {
+                let text = |key: &str| fields.get(key).and_then(|value| value.as_str());
+                !at.is_null()
+                    && !at.as_u64().is_some_and(|n| {
+                        pane_update(
+                            n,
+                            text("sessionId"),
+                            text("binding"),
+                            text("processBinding"),
+                        )
+                    })
+            })
+        {
+            fields.remove("updatedAt");
+            changed = true;
+        }
         if !fields.contains_key("sharedName") && !fields.contains_key("nameRevision") {
             continue;
         }
@@ -315,6 +345,14 @@ fn panes(list: PaneList) -> bool {
                 .chain(&p.process_binding)
                 .all(|s| lower_hex(s, 64))
             && p.session_id.as_deref().is_none_or(valid_session_id)
+            && p.updated_at.is_none_or(|at| {
+                pane_update(
+                    at,
+                    p.session_id.as_deref(),
+                    p.binding.as_deref(),
+                    p.process_binding.as_deref(),
+                )
+            })
             && name_fields(p.shared_name.as_deref(), p.name_revision)
             && (p.name_revision.is_none() || (p.session_id.is_some() && p.binding.is_some()))
             && p.request_id.as_deref().is_none_or(|id| lower_hex(id, 32))
@@ -445,7 +483,7 @@ pub(crate) fn validate_reply(
             "catalog" => "/sessions",
             _ => return Err(error.into()),
         };
-        if let Some(clean) = without_bad_names(&payload, path) {
+        if let Some(clean) = without_bad_metadata(&payload, path) {
             return validate(operation, clean);
         }
         Err(error.into())
@@ -592,6 +630,37 @@ mod tests {
             data["warning"] = json!({"trace":"private"});
             rejected(op, data);
         }
+    }
+
+    #[test]
+    fn pane_updates_are_optional_and_do_not_repair_identity() {
+        let pane = json!({"pane_id":"w4:pA","terminal_id":"term_abc","tab_id":"w4:t7",
+            "agent":"codex","binding":"a".repeat(64),"processBinding":"b".repeat(64),
+            "sessionId":"aaaaaaaa-bbbb-cccc-dddd-001122334455","sharedName":"title","nameRevision":1});
+        let list = |p: &Value| json!({"result":{"panes":[p]}});
+        let mut row = pane.clone();
+        for at in [Value::Null, json!(1_800_000_000_123u64)] {
+            row["updatedAt"] = at;
+            accepted("panes", list(&row));
+        }
+        for at in [
+            json!(-1),
+            json!(0),
+            json!(1.5),
+            json!("private"),
+            json!(253_402_300_800_000u64),
+        ] {
+            row["updatedAt"] = at;
+            let clean = validate("panes", list(&row).to_string()).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&clean).unwrap(), list(&pane));
+        }
+        row["updatedAt"] = json!(1_800_000_000_123u64);
+        row["binding"] = row["processBinding"].clone();
+        assert!(!validate("panes", list(&row).to_string())
+            .unwrap()
+            .contains("updatedAt"));
+        row["binding"] = json!("invalid");
+        rejected("panes", list(&row));
     }
 
     #[test]

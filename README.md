@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.5 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.5 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.5 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.6 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.6 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.6 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -58,9 +58,13 @@ Android 首次可能需要允许此来源安装应用，返回后点「继续安
 
 ### 侧栏排序与字号
 
-在左侧「当前终端」列表中，按住会话左侧的六点手柄上下拖动。电脑上也可拖动整行，或将焦点放在手柄上按 ↑ ↓。拖到列表边缘会自动滚动。搜索时先清空关键词再排序。
+在「当前终端」右侧切换查看方式。手机和电脑默认打开「项目」，之后记住这台设备上当前连接的选择。
 
-置顶会话始终排在前面，置顶和普通会话可以分别调整顺序。要改变置顶状态，请点会话右侧的「…」。顺序按本机的服务器连接保存，重连后仍有效，不改动服务器上的 Herdr 布局。
+- **项目**。点「新建项目」并命名，再把会话左侧的六点手柄拖到项目名上。也可点会话右侧的「…」选择「所属项目」。点项目名折叠或展开，点项目旁的「…」改名或解散。没有归属的会话都在「未分组」，解散项目不会关闭终端。
+- **最近更新**。展开全部会话，按已确认的会话记录最后写入时间从新到旧排列，工具活动也可能更新时间。时间相同的保留服务器顺序，取不到时间的排在末尾。这里不能手动排序或置顶。
+- **待定**。按钮暂未启用。
+
+在「项目」中，置顶会话排在各自组内的前面。组内可以分别拖动置顶和普通会话排序，拖到边缘会自动滚动。电脑上也能拖动整行，或选中手柄按 ↑ ↓。搜索会临时展开匹配的项目，清空关键词即可继续拖动。项目和顺序按本机的服务器连接保存，升级会沿用原有的置顶和排序，不改变服务器上的 Herdr 布局。
 
 在「设置 → 侧栏字号」中用 − 和 + 调节会话名称大小（12–22），点数字恢复默认值。辅助文字随名称缩放，阅读和终端字号保持独立。
 

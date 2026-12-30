@@ -89,7 +89,7 @@ class ManagementTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(obj), encoding="utf-8")
 
-    def resolve(self, pane, group, diagnostic=None):
+    def resolve(self, pane, group, diagnostic=None, *, listing=False):
         if not pane.get("agent"):
             return None
         return dict(binding="a" * 64, processBinding="c" * 64, pid=200, cwd=pane["cwd"],

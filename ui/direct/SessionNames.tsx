@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useRef, useState, type ReactNode } from 'react';
 import { kinds, launchers, scope } from './profiles';
 import type { Pane } from './agentStatus';
+import type { Projects } from './SessionProjects';
 import type { RenameResult } from './wire.generated';
 
 // Local notes and pins belong to one terminal on this device. Never send
@@ -29,13 +30,15 @@ type Props = {
   dismiss: (saved?: boolean) => void;
   pending: { current: boolean };
   confirm?: ReactNode;
+  projects?: Projects;
   children: ReactNode;
 };
 
 export function SessionNames({ gen, pane, live, title, original, isCurrent, refresh,
-  dismiss, pending, confirm, children }: Props) {
+  dismiss, pending, confirm, projects, children }: Props) {
   const [note, setNote] = useState(() => localNote(pane));
   const [pin, setPin] = useState(() => pinned(pane));
+  const [group, setGroup] = useState(() => projects?.position(pane)?.group ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [reply, setReply] = useState<RenameResult>();
@@ -81,6 +84,10 @@ export function SessionNames({ gen, pane, live, title, original, isCurrent, refr
       }
       try {
         localSettings(pane, note, pin);
+        if (projects && !projects.move(pane, group)) {
+          setError('无法保存所属项目，请检查本机存储空间。');
+          return;
+        }
       } catch {
         setError('无法保存本机设置，请检查设备存储空间。');
         return;
@@ -121,7 +128,13 @@ export function SessionNames({ gen, pane, live, title, original, isCurrent, refr
       <label>本机备注<input aria-label="本机备注" type="text" disabled={saving} placeholder={original}
         value={note} onChange={e => setNote(e.target.value)} maxLength={64}/></label>
       {!stable && pane.agent && <small className="hs-local-only">确认会话 ID 后即可设置共享名称。</small>}
-      <label><input type="checkbox" disabled={saving} checked={pin} onChange={e => setPin(e.target.checked)}/> 置顶会话</label>
+      {projects && projects.groups.length > 1 && <label>所属项目
+        <select className="hd-project-select" aria-label="所属项目" value={group} disabled={saving}
+          onChange={e=>setGroup(e.target.value)}>
+          {projects.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+      </label>}
+      {projects && <label><input type="checkbox" disabled={saving} checked={pin} onChange={e => setPin(e.target.checked)}/> 置顶会话</label>}
       {children}
       {error && <p role="alert">{error}</p>}
       <div className="hd-row">

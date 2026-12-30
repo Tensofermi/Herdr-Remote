@@ -1,6 +1,6 @@
 [package]
 name = "herdr-romote"
-version = "0.7.5"
+version = "0.7.6"
 description = "Herdr Remote desktop SSH client"
 edition = "2021"
 publish = false

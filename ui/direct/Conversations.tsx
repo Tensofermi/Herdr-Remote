@@ -1,11 +1,12 @@
 import { readWarning } from './readWarnings';
 import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { ArrowDown, Check, Copy, FolderPlus, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
 import { QuotaButton } from './Quota';
 import { SessionNames, panelKey, localNote } from './SessionNames';
+import { ProjectEditor, ProjectHeader, UpdateTime, ViewSwitch, useSessionProjects } from './SessionProjects';
 import { useSessionOrder } from './SessionOrder';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
 import type { History as Result, Message as Turn, PaneList } from './wire.generated';
@@ -230,6 +231,7 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   const [q,setQ] = useState('');
   const [editing,edit] = useState<Pane>();
   const start = useRef(0);
+  const projects = useSessionProjects(a.isCurrent, notice);
   const live=editing && a.list.find(p=>identity(p)===identity(editing));
   const closable=!blocked&&!!(live?.can_close && (shellReady(live) ||
     (live.managed&&usable(live)&&['idle','done'].includes(live.agent_status||''))));
@@ -255,6 +257,7 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
       const k=panelKey(live);
       localStorage.removeItem('herdr.alias.'+k);
       localStorage.removeItem('herdr.pin.'+k);
+      projects.move(live, null);
       onClosed(panelKey(live));notice('已关闭终端，已保存的历史仍可恢复');
     } catch(e) {
       if(a.isCurrent())notice(String(e)+'。请刷新核对终端状态');
@@ -264,8 +267,32 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
     }
   }
   const query = q.trim().toLowerCase();
-  const order = useSessionOrder(a.list, !!(query || launch || editing || blocked), a.isCurrent, notice);
-  const matches = order.rows.filter(({p}) => !query || [name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd].join(' ').toLowerCase().includes(query));
+  const order = useSessionOrder(a.list, !!(query || launch || editing || projects.editor || blocked), a.isCurrent, notice, projects);
+  const byProject = new Map<string, typeof order.rows>();
+  const matches = order.rows.filter(({p,group}) => !query || [
+    name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd,
+    projects.grouped ? group.name : '',
+  ].join(' ').toLowerCase().includes(query));
+  if (projects.grouped) {
+    for (const {id} of projects.groups) byProject.set(id, []);
+    for (const row of matches) byProject.get(row.group.id)!.push(row);
+  }
+  const renderRows = (items:typeof matches) => items.map(({p,pin,index,group}) => {
+    const title = label(p);
+    const {grip,start} = order.controls(index,title);
+    return <div className="hd-option" key={identity(p)} onPointerDown={start}
+      data-project={projects.grouped ? group.id : undefined} data-order-index={index}>
+      {grip}
+      <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
+        {rail?.icon(p)}
+        <span className="hd-name" title={title}>{pin&&<Pin size={14}/>}
+          {!projects.grouped && p.updatedAt ? <><span>{title}</span><UpdateTime at={p.updatedAt}/></> : title}
+        </span>
+        <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
+      </button>
+      <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
+    </div>;
+  });
   const launcher=launch&&<div className="hd-overlay">
     <SessionManager gen={a.gen} panes={a.list} current={a.current} history={launch==='history'}
       refresh={a.refresh} select={p=>{const ok=select(p);if(ok&&rail)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
@@ -274,7 +301,7 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():a.setDrawer(false)}>
     <aside className="hd-drawer" role={rail?'navigation':'dialog'} aria-label="会话列表" aria-modal={rail?undefined:true} onClick={e => e.stopPropagation()}
       onTouchStart={e => { start.current=(e.target as Element).closest('.hd-grip') ? 0 : e.touches[0].clientX; }}
-      onTouchEnd={e => { if (!editing && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
+      onTouchEnd={e => { if (!editing && !projects.editor && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
       <div className="hd-row">{rail?.brand||<strong>Herdr Remote</strong>}
         <button aria-label="刷新列表" className="hd-push" onClick={() => a.refresh()}><RefreshCw size={19} className={a.loading?'hd-spin':''}/></button>
         {!rail&&<button aria-label="关闭会话列表" onClick={() => a.setDrawer(false)}><X size={21}/></button>}
@@ -285,22 +312,20 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
         <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('history')}><History size={18}/>历史会话</button>
       </div>
       <LaunchStatus recovery={recovery}/>
-      <h2>当前终端 <span>{matches.length}</span></h2>
-      <div className="hd-list" onClickCapture={order.ignoreDragClick}>
+      <ViewSwitch projects={projects} count={matches.length}/>
+      <div className={projects.grouped ? "hd-list" : "hd-list hd-recent"} key={projects.grouped ? projects.groups.length : 'recent'} onPointerDownCapture={order.resetClick} onClickCapture={order.ignoreDragClick}>
+        {projects.grouped && !query && <button type="button" className="hd-create-project"
+          onClick={()=>projects.setEditor('new')}><FolderPlus size={17}/>新建项目</button>}
         {a.error && <p role="alert">{a.error}</p>}
         {!matches.length && !a.error && <p>{a.loading ? '正在获取会话…' : '没有匹配的会话'}</p>}
-        {matches.map(({p,pin,index}) => {
-          const title = label(p);
-          const {grip,start} = order.controls(index,title);
-          return <div className="hd-option" key={identity(p)} onPointerDown={start}>
-            {grip}
-            <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
-              {rail?.icon(p)}
-              <span className="hd-name" title={title}>{pin&&<Pin size={14}/>}{title}</span>
-              <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
-            </button>
-            <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
-          </div>;
+        {!projects.grouped ? renderRows(matches) : projects.groups.map(project => {
+          const members = byProject.get(project.id) ?? [];
+          if (query && !members.length) return null;
+          return <Fragment key={project.id}>
+            <ProjectHeader project={project} projects={projects} count={members.length} searching={!!query}
+              active={!a.direct && members.some(({p})=>a.current && identity(a.current)===identity(p))}/>
+            {(query || !project.collapsed) && renderRows(members)}
+          </Fragment>;
         })}
       </div>
       <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
@@ -312,8 +337,9 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
         {showQuota&&<QuotaButton disabled={blocked} open={showQuota}/>}
         <button type="button" aria-label="设置" className="hd-device" disabled={blocked} onClick={settings}><Settings2 size={20}/></button>
       </div>}
+      {projects.editor && <ProjectEditor projects={projects}/>}
       {editing && <div className="hd-overlay hd-edit" onClick={cancel}>
-        <SessionNames gen={a.gen} pane={editing} live={live} title={name(editing)+' · '+editing.pane_id}
+        <SessionNames projects={projects.grouped ? projects : undefined} gen={a.gen} pane={editing} live={live} title={name(editing)+' · '+editing.pane_id}
           original={original(editing)} isCurrent={a.isCurrent} refresh={a.refresh} pending={finishing}
           dismiss={saved=>{if(saved)a.localChanged();edit(undefined)}} confirm={confirming&&<div className="hs-confirm">
             <h3>关闭这个终端？</h3>

@@ -52,6 +52,7 @@ export type Pane = {
   managed?: Kind | null;
   processBinding?: string | null;
   sessionId?: string | null;
+  updatedAt?: number | null;
   sharedName?: string | null;
   nameRevision?: number | null;
   requestId?: string | null;
