@@ -1586,7 +1586,7 @@ async function sessionProjects(page) {
       assert.equal((await calls(page,cmd)).length,0,cmd)
   }
   await members('未分组',1,2,3,4)
-  assert(await button(page,'可视化').isEnabled())
+  assert.equal(await button(page,'可视化').count(),0)
   await grip(3).press('ArrowUp')
   await click('管理会话 w4:p4')
   await page.getByLabel('置顶会话').check()
@@ -1631,6 +1631,7 @@ async function sessionProjects(page) {
   await members('未分组',4)
   await unchanged(text)
   await click('管理项目 实验')
+  await click('重命名')
   assert.equal(await projectName.inputValue(),'实验')
   await projectName.fill('模型验证')
   await click('保存')
@@ -1682,6 +1683,80 @@ async function createProject(page,name) {
   await page.getByLabel('项目名称',{exact:true}).fill(name)
   await button(page,'创建').click()
   await button(page,'项目 '+name).waitFor()
+}
+
+async function projectOrder(page,server) {
+  const read=()=>server.request({op:'read'})
+  const [first,second,third]=await page.evaluate(()=>qa.panes.map(p=>'s:'+p.agent+':'+p.sessionId))
+  const a={id:'a'.repeat(32),name:'论文',members:[first]}
+  const b={id:'b'.repeat(32),name:'实验',members:[third,second]}
+  const c={id:'c'.repeat(32),name:'评审',members:[]}
+  const baseline=server.request({op:'save',revision:0,groups:[a,b,c]})
+  const click=name=>button(page,name).click()
+  const title=g=>button(page,'项目 '+g.name)
+  const order=(...groups)=>page.waitForFunction(ids=>{
+    const heads=document.querySelectorAll('.hd-project-head')
+    return heads.length===ids.length&&ids.every((id,i)=>heads[i].dataset.project===id)
+  },[...groups.map(g=>g.id),''])
+  await connect(page)
+  await waitMembers(page,'实验',['w4:p3','w4:p2'])
+  await draft(page).fill('调整项目顺序时保留的草稿')
+  await title(b).click()
+  await dragSession(page,title(c),title(a),true)
+  await order(a,b,c)
+  assert.deepEqual(read(),baseline)
+  await dragSession(page,title(c),title(a))
+  await order(c,a,b)
+  assert.equal(await title(c).getAttribute('aria-expanded'),'true','drag must not toggle the header')
+  assert.deepEqual(read().groups,[c,a,b])
+  await click('撤销排序')
+  await order(a,b,c)
+  assert.deepEqual(read().groups,[a,b,c])
+  await title(a).press('Alt+ArrowDown')
+  await order(b,a,c)
+  const before=read()
+  assert.deepEqual(before.groups,[b,a,c])
+
+  // The compact list is a draft. Cancelling does not write, and committing
+  // several moves writes exactly once without changing any group's members.
+  await click('整理项目')
+  assert.equal(await page.locator('.hd-list [data-pane-id]').count(),0)
+  await click('上移 评审')
+  await order(b,c,a)
+  await click('取消排序')
+  await order(b,a,c)
+  assert.deepEqual(read(),before)
+  await click('整理项目')
+  await button(page,'调整项目顺序 评审').press('ArrowUp')
+  await click('下移 实验')
+  await order(c,b,a)
+  assert.deepEqual(read(),before)
+  await snapshot(page,'project-order')
+  await click('完成排序')
+  await title(c).waitFor()
+  await order(c,b,a)
+  assert.equal(await title(b).getAttribute('aria-expanded'),'false')
+  assert.deepEqual(read(),{...before,revision:before.revision+1,groups:[c,b,a]})
+
+  // A concurrent rename and reassignment must survive a stale undo.
+  let remote
+  server.race(({op,revision})=>{
+    assert.equal(op,'save')
+    remote=server.request({op,revision,groups:[{...c,name:'另一端更新',members:[first]},b,{...a,members:[]}]})
+  })
+  await click('撤销排序')
+  await waitMembers(page,'另一端更新',['w4:p1'])
+  assert.deepEqual(read(),remote)
+  await click('管理项目 论文')
+  await click('移到最前')
+  await order(a,c,b)
+  assert.equal(await draft(page).inputValue(),'调整项目顺序时保留的草稿')
+  for(const cmd of ['herdr_focus','herdr_send','herdr_key','herdr_rename','herdr_finish','herdr_launch'])
+    assert.equal((await calls(page,cmd)).length,0,cmd)
+  await page.reload()
+  await connect(page)
+  await order(a,c,b)
+  await waitMembers(page,'另一端更新',['w4:p1'])
 }
 
 async function projectImport(page,server) {
@@ -1749,6 +1824,7 @@ async function projectSync(page,server) {
     await other.locator('.hd-option').filter({has:pane(other,3)}).locator('.hd-grip').press('ArrowUp')
     await waitMembers(other,'两端共享',['w4:p3','w4:p2'])
     await button(other,'管理项目 两端共享').click()
+    await button(other,'重命名').click()
     await other.getByLabel('项目名称',{exact:true}).fill('已在第二台修改')
     await button(other,'保存').click()
     await button(other,'项目 已在第二台修改').waitFor()
@@ -1766,6 +1842,7 @@ async function projectSync(page,server) {
   await waitMembers(page,'未分组',['w4:p4','w4:p1'])
   await snapshot(page,'project-sync')
   await button(page,'管理项目 已在第二台修改').click()
+  await button(page,'重命名').click()
   await page.getByLabel('项目名称',{exact:true}).fill('过期的重命名')
   server.race(({op})=>{
     assert.equal(op,'save')
@@ -1860,16 +1937,19 @@ async function projectCharts(page,server) {
   const waitText=text=>page.waitForFunction(text=>
     document.querySelector('textarea[aria-label="图表源码"]')?.value===text,text)
   const track=id=>server.request({op:'track',id})
+  async function openChart(name) {
+    await button(page,'管理项目 '+name).click()
+    await button(page,'项目流程图 '+name).click()
+    await field('项目画布').waitFor()
+  }
   await connect(page)
   await draft(page).fill('图表编辑独立于当前草稿')
-  await button(page,'可视化').click()
-  await button(dialog,'新建项目').waitFor()
-  assert.equal(await picker.count(),0)
+  await button(page,'项目 未分组').waitFor()
+  assert.equal(await page.getByRole('button',{name:/可视化|流程图/}).count(),0)
+  assert.equal(await button(page,'管理项目 未分组').count(),0)
   await snapshot(page,'visualization-empty')
-  await click('新建项目')
-  await page.getByLabel('项目名称',{exact:true}).fill('实验流程')
-  await button(page,'创建').click()
-  await field('项目画布').waitFor()
+  await createProject(page,'实验流程')
+  await openChart('实验流程')
   await click('添加步骤')
   await field('步骤标题').fill('核对样本')
   await field('步骤备注').fill('逐项确认输入')
@@ -1893,8 +1973,8 @@ async function projectCharts(page,server) {
   await page.reload()
   await connect(page)
   await button(page,'项目 实验流程').waitFor()
-  await button(page,'可视化').click()
-  await picker.waitFor()
+  await openChart('实验流程')
+  assert.equal(await picker.inputValue(),project.id)
   assert.deepEqual((await picker.locator('option').allTextContents()).sort(),['实验流程','评审'].sort())
   await picker.selectOption({label:'评审'})
   await click('源码')
@@ -2094,7 +2174,7 @@ async function main() {
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['session-projects',sessionProjects],
-      ['project-upgrade',projectUpgrade],['project-import',projectImport],['project-sync',projectSync],
+      ['project-order',projectOrder],['project-upgrade',projectUpgrade],['project-import',projectImport],['project-sync',projectSync],
       ['project-pin-race',projectPinRace],['project-recovery',projectRecovery],
       ['project-charts',projectCharts],['sidebar-size',sidebarSize],
       ['reading-width',readingWidth],['reading-position',readingPosition],['scroll-after-send',scrollAfterSend],

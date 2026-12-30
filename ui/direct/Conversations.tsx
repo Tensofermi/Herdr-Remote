@@ -1,14 +1,15 @@
 import { readWarning } from './readWarnings';
 import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowDown, Check, Copy, FolderPlus, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Markdown } from '../components/Markdown';
 import { copyText } from '../lib/clipboard';
 import { QuotaButton } from './Quota';
 import { SessionNames, panelKey, localNote } from './SessionNames';
-import { ProjectEditor, ProjectHeader, UpdateTime, ViewSwitch } from './SessionProjects';
+import { OrderUndo, ProjectEditor, ProjectHeader, UpdateTime, ViewSwitch } from './SessionProjects';
 import { useSessionProjects } from './projectSync';
 import { ProjectTrack } from './ProjectTrack';
+import { useProjectOrder } from './projectOrder';
 import { useSessionOrder } from './SessionOrder';
 import { SessionManager, LaunchStatus, type LaunchRecovery } from './SessionManager';
 import type { History as Result, Message as Turn, PaneList } from './wire.generated';
@@ -233,7 +234,7 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   const [q,setQ] = useState('');
   const [editing,edit] = useState<Pane>();
   const start = useRef(0);
-  const projects = useSessionProjects(a.gen, a.list, a.current, a.isCurrent, notice);
+  const projects = useSessionProjects(a.gen, a.list, a.isCurrent, notice);
   const live=editing && a.list.find(p=>identity(p)===identity(editing));
   const closable=!blocked&&!!(live?.can_close && (shellReady(live) ||
     (live.managed&&usable(live)&&['idle','done'].includes(live.agent_status||''))));
@@ -270,7 +271,9 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
     }
   }
   const query = q.trim().toLowerCase();
-  const order = useSessionOrder(a.list, !!(query || launch || editing || projects.editor || projects.chart!==undefined || projects.saving || !projects.ready || blocked), a.isCurrent, notice, projects);
+  const busy = !!(query || launch || editing || projects.editor || projects.chart!==undefined || blocked);
+  const sorting = useProjectOrder(projects,busy,notice);
+  const order = useSessionOrder(a.list, sorting.locked, a.isCurrent, notice, projects, sorting);
   const byProject = new Map<string, typeof order.rows>();
   const matches = order.rows.filter(({p,group}) => !query || [
     name(p), p.sharedName, localNote(p), original(p), p.pane_id, p.tab_id, p.cwd,
@@ -304,38 +307,39 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
   return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():a.setDrawer(false)}>
     <aside className="hd-drawer" role={rail?'navigation':'dialog'} aria-label="会话列表" aria-modal={rail?undefined:true} onClick={e => e.stopPropagation()}
       onTouchStart={e => { start.current=(e.target as Element).closest('.hd-grip') ? 0 : e.touches[0].clientX; }}
-      onTouchEnd={e => { if (!editing && !projects.editor && projects.chart===undefined && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
+      onTouchEnd={e => { if (!sorting.arranging && !editing && !projects.editor && projects.chart===undefined && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
       <div className="hd-row">{rail?.brand||<strong>Herdr Remote</strong>}
         <button aria-label="刷新列表" className="hd-push" onClick={() => {void a.refresh();void projects.refresh();}}><RefreshCw size={19} className={a.loading?'hd-spin':''}/></button>
         {!rail&&<button aria-label="关闭会话列表" onClick={() => a.setDrawer(false)}><X size={21}/></button>}
       </div>
-      <label className="hd-search"><Search size={18}/><input type="search" placeholder="搜索会话" aria-label="搜索会话" value={q} onChange={e=>setQ(e.target.value)}/></label>
-      <div className="hs-actions">
-        <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('new')}><SquarePen size={18}/>新建会话</button>
-        <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('history')}><History size={18}/>历史会话</button>
-      </div>
+      {!sorting.arranging && <>
+        <label className="hd-search"><Search size={18}/><input type="search" placeholder="搜索会话" aria-label="搜索会话" value={q} onChange={e=>setQ(e.target.value)}/></label>
+        <div className="hs-actions">
+          <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('new')}><SquarePen size={18}/>新建会话</button>
+          <button disabled={blocked||!!recovery.pending} onClick={()=>setLaunch('history')}><History size={18}/>历史会话</button>
+        </div>
+      </>}
       <LaunchStatus recovery={recovery}/>
-      <ViewSwitch projects={projects} count={matches.length}/>
+      <ViewSwitch projects={projects} count={matches.length} order={sorting} searching={!!query}/>
       <div className={projects.grouped ? "hd-list" : "hd-list hd-recent"} key={projects.grouped ? projects.groups.length : 'recent'} onPointerDownCapture={order.resetClick} onClickCapture={order.ignoreDragClick}>
-        {projects.grouped && !query && <div className="hd-project-actions">
-          <button type="button" className="hd-create-project" disabled={!projects.ready || projects.saving}
-            onClick={()=>projects.setEditor('new')}><FolderPlus size={17}/>新建项目</button>
-          {projects.canImport && <button type="button" className="hd-create-project" disabled={!projects.ready || projects.saving}
+        {projects.grouped && !query && !sorting.arranging && projects.canImport &&
+          <button type="button" className="hd-create-project" disabled={sorting.locked}
             onClick={()=>projects.setEditor('import')}>同步本机项目</button>}
-        </div>}
         {projects.grouped && projects.error && <button className="hd-create-project" onClick={projects.refresh}>{projects.error}</button>}
         {a.error && <p role="alert">{a.error}</p>}
-        {!matches.length && !a.error && <p>{a.loading ? '正在获取会话…' : '没有匹配的会话'}</p>}
-        {!projects.grouped ? renderRows(matches) : projects.groups.map(project => {
+        {!matches.length && !a.error && !sorting.arranging && <p>{a.loading ? '正在获取会话…' : '没有匹配的会话'}</p>}
+        {!projects.grouped ? renderRows(matches) : sorting.displayed.map((project,index) => {
           const members = byProject.get(project.id) ?? [];
           if (query && !members.length) return null;
           return <Fragment key={project.id}>
-            <ProjectHeader project={project} projects={projects} count={members.length} searching={!!query}
+            <ProjectHeader project={project} projects={projects} order={sorting} index={index} start={order.startProject}
+              count={members.length} searching={!!query}
               active={!a.direct && members.some(({p})=>a.current && identity(a.current)===identity(p))}/>
-            {(query || !project.collapsed) && renderRows(members)}
+            {!sorting.arranging && (query || !project.collapsed) && renderRows(members)}
           </Fragment>;
         })}
       </div>
+      {projects.grouped && !query && <OrderUndo order={sorting}/>}
       <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
         disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
         <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>

@@ -87,7 +87,7 @@ export function usePolling(refresh:()=>void, ms:number) {
   },[ms]);
 }
 
-export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|undefined,
+export function useSessionProjects(gen:number, panes:Pane[],
   isCurrent:()=>boolean, notice:(text:string)=>void) {
   const [owner] = useState(scope);
   const key = 'herdr.projects.v2.' + owner;
@@ -96,7 +96,7 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
   const [index,setIndex] = useState<Index>();
   const [error,setError] = useState('');
   const [saving,setSaving] = useState(false);
-  const [editor,setEditor] = useState<Project|'new'|'import'>();
+  const [editor,setEditor] = useState<(Project & {dissolve?:boolean})|'new'|'import'>();
   const [chart,setChart] = useState<string>();
   const mounted = useRef(false);
   const request = useRef(0);
@@ -145,7 +145,7 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
   const live = new Map(panes.map(p=>[terminalKey(p),memberKey(p)]));
   const resolve = (key:string)=>live.get(key) ?? key;
 
-  async function save(next:Shared[]) {
+  async function save(next:Shared[], committed?:(revision:number)=>void) {
     if (!active() || !index || writing.current) return '项目同步中，请稍后重试。';
     writing.current=true;
     request.current++;
@@ -156,6 +156,7 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
       if (!active()) return '连接已切换。';
       setIndex(result);
       setError('');
+      if (!result.conflict) committed?.(result.revision);
       return result.conflict ? '其他设备已修改项目，请核对后重试。' : '';
     } catch {
       return '项目保存未确认，请刷新核对后重试。';
@@ -163,6 +164,16 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
       writing.current=false;
       if (active()) setSaving(false);
     }
+  }
+
+  // Send the existing records in a different order. Never serialize local
+  // collapse flags or rebuild membership from the currently visible panes.
+  async function reorder(ids:string[], committed:(revision:number)=>void) {
+    const records = new Map(shared.map(g=>[g.id,g]));
+    if (ids.length!==records.size || new Set(ids).size!==ids.length || ids.some(id=>!records.has(id))) {
+      return '项目列表已更新，请重新排序。';
+    }
+    return save(ids.map(id=>records.get(id)!),committed);
   }
 
   async function move(p:Pane, destination:string|null, order?:string[]) {
@@ -206,7 +217,6 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
   async function apply(name:string|null) {
     if (!editor) return '请重新选择项目。';
     let next:Shared[];
-    let id = '';
     if (editor==='import') {
       next = shared.map(g=>({...g,members:[...g.members]}));
       const assigned = new Set(next.flatMap(g=>g.members.map(resolve)));
@@ -222,8 +232,7 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
       }
     } else if (editor==='new') {
       if (!name) return '请输入项目名称。';
-      id=newId();
-      next=[{id,name,members:[]},...shared];
+      next=[{id:newId(),name,members:[]},...shared];
     } else {
       const latest = shared.find(g=>g.id===editor.id);
       if (!latest || latest.name!==editor.name || (!name && latest.members.join()!==editor.members.join())) {
@@ -236,7 +245,6 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
     if (issue) return issue;
     if (editor==='import') preference(p=>({...p,imported:true}));
     else if (!name && typeof editor!=='string') preference(p=>({...p,collapsed:p.collapsed.filter(k=>k && k!==editor.id)}));
-    if (chart!==undefined && id) setChart(id);
     setEditor(undefined);
     return '';
   }
@@ -244,7 +252,7 @@ export function useSessionProjects(gen:number, panes:Pane[], current:Pane|null|u
   return {
     gen,active,refresh,saving,error,ready:!!index,grouped:local.grouped,groups,position,
     move,editor,setEditor,apply,chart,setChart,canImport:legacy.groups.length>1 && !local.imported,
-    showChart:(id?:string)=>setChart(id || (current && position(current)?.group) || shared[0]?.id || ''),
+    revision:index?.revision,reorder,
     view:(grouped:boolean)=>preference(p=>({...p,grouped})),
     toggle:(id:string)=>preference(p=>({...p,collapsed:p.collapsed.includes(id)
       ? p.collapsed.filter(k=>k!==id) : [...p.collapsed,id]})),

@@ -3,9 +3,10 @@ import { GripVertical } from 'lucide-react';
 import { terminalKey as key, type Projects } from './projectSync';
 import { pinned } from './SessionNames';
 import type { Pane } from './agentStatus';
+import type { ProjectOrder } from './projectOrder';
 
 export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () => boolean,
-  notice: (message: string) => void, projects: Projects) {
+  notice: (message: string) => void, projects: Projects, projectOrder:ProjectOrder) {
   const drag = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   const {grouped, groups} = projects;
@@ -21,10 +22,25 @@ export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () 
   else rows.sort((a,b) => (b.p.updatedAt ?? 0) - (a.p.updatedAt ?? 0));
   const pinnedCount = rows.filter(row=>row.pin).length;
 
-  const signature = JSON.stringify([grouped, groups.map(g=>[g.id,g.collapsed]),
+  const signature = JSON.stringify([grouped, projects.revision, projectOrder.arranging, projectOrder.displayed.map(g=>[g.id,g.collapsed]),
     rows.map(({p,pin,group}) => [key(p), pin, p.binding, group.id])]);
   // Discard an in-progress gesture if a refresh replaced its source or target.
   useLayoutEffect(() => () => drag.current?.(), [signature, disabled]);
+
+  function startProject(e: ReactPointer<HTMLButtonElement>) {
+    if (drag.current || !projectOrder.sortable || !e.isPrimary || e.button!==0) return;
+    if (!projectOrder.arranging && e.pointerType!=='mouse') return;
+    const button=e.currentTarget;
+    const list=button.closest<HTMLElement>('.hd-list')!;
+    const nodes=[...list.querySelectorAll<HTMLElement>('.hd-project-head')];
+    const from=nodes.indexOf(button.parentElement!);
+    if (from<0 || from>=nodes.length-1) return;
+    drag.current=track(e.nativeEvent,button,list,nodes,from,(to,moved)=>{
+      drag.current=null;
+      suppressClick.current=moved;
+      if (moved && isCurrent()) projectOrder.shift(from,to);
+    },'project');
+  }
 
   function move(from: number, destination: string, target?: number) {
     if (!grouped || disabled || !isCurrent() || target === from) return;
@@ -104,13 +120,13 @@ export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () 
     suppressClick.current = false;
   }
   const resetClick = () => { suppressClick.current = false; };
-  return {rows: rows.map((row,index) => ({...row,index})), controls, ignoreDragClick, resetClick};
+  return {rows: rows.map((row,index) => ({...row,index})), controls, startProject, ignoreDragClick, resetClick};
 }
 
 // Keep the captured button in place in the DOM until release. Only the preview
 // moves, so a cancelled gesture never needs to undo a write or restore focus.
 function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HTMLElement[],
-  from: number, done: (to: number, moved: boolean) => void) {
+  from: number, done: (to: number, moved: boolean) => void, kind:'session'|'project'='session') {
   const id = down.pointerId;
   const source = nodes[from];
   const last = nodes.length - 1;
@@ -120,6 +136,7 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
   const events = new AbortController();
   const opts = {signal: events.signal};
   let to = from, moved = false, y = down.clientY, frame = 0;
+  let marker:HTMLElement|undefined;
 
   function preview() {
     const delta = y - down.clientY + list.scrollTop - initial;
@@ -127,6 +144,16 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
       boxes[from].top + delta));
     source.style.transform = 'translateY(' + (top - boxes[from].top) + 'px)';
     const cursor = y + list.scrollTop - initial;
+    // Each project spans its heading and all visible children. Show an
+    // insertion line between whole projects, never a session drop highlight.
+    if (kind==='project') {
+      const after=boxes.findIndex(box=>cursor<box.top);
+      to=Math.max(0,Math.min(last-1,after<0 ? last-1 : after-1));
+      marker?.classList.remove('hd-insert-before');
+      marker=to===from ? undefined : nodes[to+Number(to>from)];
+      marker?.classList.add('hd-insert-before');
+      return;
+    }
     const next = boxes.findIndex(box => cursor <= box.bottom);
     nodes[to].classList.remove('hd-drop-target');
     to = next < 0 ? last : next;
@@ -168,6 +195,7 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
     list.classList.remove('hd-sorting');
     source.classList.remove('hd-lifted');
     nodes[to].classList.remove('hd-drop-target');
+    marker?.classList.remove('hd-insert-before');
     source.style.transform = '';
     done(commit ? to : from, moved);
   }
@@ -182,7 +210,7 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
   }, opts);
   for (const event of ['pointercancel','lostpointercapture'] as const)
     list.addEventListener(event, e => {if (e.pointerId === id) cancel();}, opts);
-  window.addEventListener('herdr-drawer-back', e => {e.preventDefault();cancel();}, opts);
+  window.addEventListener('herdr-drawer-back', e => {e.preventDefault();cancel();}, {...opts,capture:true});
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {e.preventDefault(); e.stopImmediatePropagation(); cancel();}
   }, {...opts, capture:true});

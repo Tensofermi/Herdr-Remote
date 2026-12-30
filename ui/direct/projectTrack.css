@@ -12,21 +12,21 @@ dialog.hd-edit.hd-track-dialog[open] {
 }
 .hd-track-dialog .hp-top { gap:10px; font-size:16px; }
 .hd-track-dialog .hp-top b { font-weight:600; white-space:nowrap; }
-.hp-top > svg,.hp-empty > svg { flex:none; color:var(--accent-text); }
+.hp-top > svg { flex:none; color:var(--accent-text); }
 .hd-track-dialog .hp-top select {
   flex:1; max-width:380px; min-width:0; padding:7px 10px; color:inherit; background:var(--c-code);
   font-size:15px; border:1px solid var(--c-line); border-radius:10px; text-overflow:ellipsis;
 }
 .hp-count { white-space:nowrap; color:var(--c-muted); font-size:13px; font-variant-numeric:tabular-nums; }
-.hd-edit.hd-track-dialog :is(.hp-top,.hp-tools,.hp-warning,.hp-empty) button {
+.hd-edit.hd-track-dialog :is(.hp-top,.hp-tools,.hp-warning) button {
   display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px;
   min-height:36px; min-width:36px; padding:0 7px; border:0; border-radius:9px;
   color:inherit; font-size:14px; font-weight:550; white-space:nowrap; background:transparent;
 }
-.hd-edit.hd-track-dialog :is(.hp-top,.hp-tools,.hp-warning,.hp-empty) button:hover:enabled { background:var(--c-hover); }
+.hd-edit.hd-track-dialog :is(.hp-top,.hp-tools,.hp-warning) button:hover:enabled { background:var(--c-hover); }
 .hd-track-dialog .hp-top button:first-of-type { margin-left:auto; }
-.hd-edit.hd-track-dialog :is(.hp-top,.hp-empty) button.hp-primary { padding-inline:14px; background:var(--accent-fill); color:white; }
-.hd-edit.hd-track-dialog :is(.hp-top,.hp-empty) button.hp-primary:hover:enabled { background:var(--accent-hover,var(--accent-fill)); }
+.hd-edit.hd-track-dialog .hp-top button.hp-primary { padding-inline:14px; background:var(--accent-fill); color:white; }
+.hd-edit.hd-track-dialog .hp-top button.hp-primary:hover:enabled { background:var(--accent-hover,var(--accent-fill)); }
 .hd-track-dialog .hp-tools { padding-block:3px; gap:2px; color:var(--c-muted); }
 .hd-track-dialog .hp-tools > span { margin-right:auto; font-size:13px; }
 .hd-track-dialog .hp-tools input[hidden] { display:none; }
@@ -39,9 +39,6 @@ dialog.hd-edit.hd-track-dialog[open] {
   max-width:90%; background:var(--c-ink); color:var(--c-bg); border-radius:12px; z-index:20;
   padding:8px 16px; pointer-events:none; overflow-wrap:anywhere;
 }
-.hp-empty { display:flex; flex-direction:column; text-align:center; align-items:center; gap:12px; margin:auto; width:min(90%,340px); }
-.hp-empty strong { font-size:20px; }
-.hp-empty p { margin:0 0 8px; color:var(--c-muted); line-height:1.7; }
 @media (max-width:740px), (max-height:580px) {
   dialog.hd-edit.hd-track-dialog[open] {
     border:0; border-radius:0; height:100dvh; width:100vw;

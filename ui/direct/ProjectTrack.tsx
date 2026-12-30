@@ -1,4 +1,4 @@
-import { Check, FileUp, FolderPlus, Link2, Redo2, RefreshCw, Undo2, Workflow, X } from 'lucide-react';
+import { Check, FileUp, Link2, Redo2, RefreshCw, Undo2, Workflow, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../lib/clipboard';
 import { requestProjects, usePolling, type Projects, type Track } from './projectSync';
@@ -15,8 +15,7 @@ function opened(base:Track):DocumentState {
 
 export function ProjectTrack({projects}: {projects:Projects}) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const groups = projects.groups.filter(g=>g.id);
-  const id = projects.chart || groups[0]?.id;
+  const id = projects.chart!;
   const back = useRef<()=>void>(()=>projects.setChart(undefined));
   useLayoutEffect(()=>{
     const el=dialog.current!;
@@ -24,9 +23,7 @@ export function ProjectTrack({projects}: {projects:Projects}) {
     return ()=>el.close();
   },[]);
   useEffect(()=>{
-    if (id && !projects.chart) projects.setChart(id);
     const close = (e:Event)=>{
-      if (projects.editor) return;
       e.preventDefault();
       back.current();
     };
@@ -37,21 +34,7 @@ export function ProjectTrack({projects}: {projects:Projects}) {
     onCancel={e=>{e.preventDefault();back.current();}}
     onKeyDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}
     onTouchStart={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}>
-    {id ? <Chart key={id} id={id} projects={projects} back={back}/> : <>
-      <div className="hp-top"><Workflow size={19}/><b>可视化</b>
-        <button type="button" aria-label="关闭可视化" onClick={()=>projects.setChart(undefined)}><X size={19}/></button>
-      </div>
-      <section className="hp-empty">
-        <Workflow size={40}/>
-        <strong>每个项目一张图</strong>
-        <p>先创建一个项目，再添加步骤、标记进度或导入 .track 文件。未分组的会话没有图表。</p>
-        {projects.error ? <button type="button" onClick={projects.refresh}>{projects.error}</button> :
-          !projects.ready ? <span>正在同步项目…</span> :
-          <button type="button" className="hp-primary" onClick={()=>projects.setEditor('new')}><FolderPlus size={17}/>新建项目</button>}
-        {projects.canImport && <button type="button" disabled={!projects.ready}
-          onClick={()=>projects.setEditor('import')}>同步本机项目</button>}
-      </section>
-    </>}
+    <Chart key={id} id={id} projects={projects} back={back}/>
   </dialog>;
 }
 

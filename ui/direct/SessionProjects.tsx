@@ -1,5 +1,6 @@
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Workflow, MoreHorizontal, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpDown, ArrowUpToLine, ChevronDown, ChevronRight, ChevronUp, FolderMinus, FolderPlus, GripVertical, MoreHorizontal, Pencil, Workflow, X } from 'lucide-react';
+import type { ProjectOrder } from './projectOrder';
+import { type KeyboardEvent, type PointerEventHandler, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { valid, type Projects, type Project } from './projectSync';
 import './projects.css';
 
@@ -12,36 +13,121 @@ export function UpdateTime({at}: {at:number}) {
   return <time dateTime={date.toISOString()} title={full} aria-label={full}>{stamp}</time>;
 }
 
-export function ViewSwitch({projects, count}: {projects: Projects; count:number}) {
+export function ViewSwitch({projects, count, order, searching}: {
+  projects:Projects; count:number; order:ProjectOrder; searching:boolean;
+}) {
+  const {grouped,groups,saving}=projects;
+  if (order.arranging) return <div className="hd-list-tools">
+    <h2>项目排序</h2>
+    <span className="hd-order-status" role="status">{order.message}</span>
+    <button type="button" aria-label="取消排序" disabled={saving} onClick={order.cancel}>取消</button>
+    <button type="button" className="hd-order-done" aria-label="完成排序" disabled={order.locked}
+      onClick={order.finish}>{saving?'保存中…':'完成'}</button>
+  </div>;
   return <div className="hd-list-tools">
-    <h2>当前终端 <span>{count}</span></h2>
     <div className="hd-views" role="group" aria-label="会话视图">
-      <button type="button" aria-pressed={projects.grouped} aria-label="项目视图" title="按项目分组"
+      <button type="button" aria-pressed={grouped} aria-label="项目视图" title="按项目分组"
         onClick={()=>projects.view(true)}>项目</button>
-      <button type="button" aria-pressed={!projects.grouped} aria-label="最近更新" title="按更新时间从新到旧排列"
-        onClick={()=>projects.view(false)}>最近更新</button>
-      <button type="button" aria-label="可视化" title="查看项目可视化" onClick={()=>projects.showChart()}>可视化</button>
+      <button type="button" aria-pressed={!grouped} aria-label="最近更新" title="按更新时间从新到旧排列"
+        onClick={()=>projects.view(false)}>最近</button>
     </div>
+    {grouped && !searching ? <>
+      {groups.length>2 && <button type="button" aria-label="整理项目" title="调整项目顺序"
+        disabled={!order.sortable} onClick={order.begin}><ArrowUpDown size={15}/>整理</button>}
+      <button type="button" aria-label="新建项目" title="新建项目" disabled={order.locked}
+        onClick={()=>projects.setEditor('new')}><FolderPlus size={18}/></button>
+    </> : <span>{count} 个会话</span>}
   </div>;
 }
 
-export function ProjectHeader({project, count, projects, searching, active}: {
-  project:Project; count:number; projects:Projects; searching:boolean; active:boolean;
+export function OrderUndo({order}: {order:ProjectOrder}) {
+  if (!order.undo || order.arranging) return null;
+  return <div className="hd-order-undo">
+    <span role="status">已调整项目顺序</span>
+    <button type="button" aria-label="撤销排序" onClick={order.undo} disabled={order.locked}>撤销</button>
+    <button type="button" aria-label="关闭排序提示" onClick={order.dismiss}><X size={16}/></button>
+  </div>;
+}
+
+type Row = {project:Project; projects:Projects; order:ProjectOrder; index:number};
+
+function ProjectMenu({project, projects, order, index, dismiss, anchor}:Row & {
+  dismiss:()=>void; anchor:HTMLButtonElement;
 }) {
-  const expanded = searching || !project.collapsed;
-  const Icon = expanded ? FolderOpen : Folder;
-  return <div className="hd-project-head" data-project={project.id}>
-    <button type="button" aria-label={'项目 '+project.name} aria-expanded={expanded} disabled={searching}
-      onClick={()=>projects.toggle(project.id)} title={project.name}>
-      <ChevronRight size={15} className="hd-chevron"/><Icon size={17}/>
-      <strong>{project.name}</strong>
-      {active && !expanded && <i aria-label="包含当前会话"/>}
+  const dialog=useRef<HTMLDialogElement>(null);
+  useLayoutEffect(()=>{
+    const node=dialog.current!;
+    node.showModal();
+    const box=anchor.getBoundingClientRect();
+    const top=box.bottom+4+node.offsetHeight<=window.innerHeight-8 ? box.bottom+4 : box.top-4-node.offsetHeight;
+    node.style.top=Math.max(8,top)+'px';
+    node.style.left=Math.max(8,box.right-node.offsetWidth)+'px';
+    const back=(e:Event)=>{e.preventDefault();dismiss();};
+    window.addEventListener('herdr-drawer-back',back);
+    window.addEventListener('resize',dismiss);
+    return ()=>{
+      window.removeEventListener('herdr-drawer-back',back);
+      window.removeEventListener('resize',dismiss);
+      node.close();
+    };
+  },[anchor,dismiss]);
+  return <dialog ref={dialog} className="hd-edit hd-project-menu" aria-label={project.name+' 的项目操作'}
+    onTouchStart={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}
+    onKeyDown={e=>e.stopPropagation()} onCancel={dismiss}
+    onClick={e=>{e.stopPropagation();dismiss();}}>
+    <button type="button" aria-label={'项目流程图 '+project.name}
+      onClick={()=>projects.setChart(project.id)}><Workflow size={17}/>项目流程图</button>
+    {order.sortable && index>0 && <button type="button" onClick={()=>order.shift(index,0)}>
+      <ArrowUpToLine size={17}/>移到最前</button>}
+    <button type="button" onClick={()=>projects.setEditor(project)}><Pencil size={16}/>重命名</button>
+    <button type="button" className="hd-dissolve" onClick={()=>projects.setEditor({...project,dissolve:true})}>
+      <FolderMinus size={17}/>解散项目</button>
+  </dialog>;
+}
+
+export function ProjectHeader({project, projects, order, index, count, searching, active, start}:Row & {
+  count:number; searching:boolean; active:boolean; start:PointerEventHandler<HTMLButtonElement>;
+}) {
+  const [anchor,setAnchor]=useState<HTMLButtonElement>();
+  const dismiss=useCallback(()=>setAnchor(undefined),[]);
+  const {id,name}=project;
+  const expanded=searching || !project.collapsed;
+  const draggable=id && order.sortable;
+  function keys(e:KeyboardEvent<HTMLButtonElement>) {
+    if (!draggable || (!order.arranging && !e.altKey) || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    order.shift(index,index+(e.key==='ArrowUp' ? -1 : 1));
+    const node=e.currentTarget;
+    requestAnimationFrame(()=>node.scrollIntoView({block:'nearest'}));
+  }
+  if (order.arranging) return <div className="hd-project-head hd-order-row" data-project={id}>
+    {id && <button type="button" className="hd-grip" disabled={order.locked} onPointerDown={start}
+      aria-label={'调整项目顺序 '+name} aria-keyshortcuts="ArrowUp ArrowDown" onKeyDown={keys}
+      onContextMenu={e=>e.preventDefault()} title="拖动或用上下方向键调整顺序"><GripVertical size={18}/></button>}
+    <strong title={name}>{name}</strong>
+    {id ? <>
+      <button type="button" aria-label={'上移 '+name} disabled={order.locked || !index}
+        onClick={()=>order.shift(index,index-1)}><ChevronUp size={18}/></button>
+      <button type="button" aria-label={'下移 '+name} disabled={order.locked || index===projects.groups.length-2}
+        onClick={()=>order.shift(index,index+1)}><ChevronDown size={18}/></button>
+    </> : <span>固定在底部</span>}
+  </div>;
+  return <div className="hd-project-head" data-project={id} data-active={active}>
+    <button type="button" className="hd-project-title" aria-label={'项目 '+name}
+      aria-expanded={expanded} disabled={searching} onClick={()=>projects.toggle(id)}
+      title={draggable ? name+' · 拖动或按 Alt + ↑ ↓ 排序' : name}
+      aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onPointerDown={draggable ? start : undefined} onKeyDown={keys}>
+      <ChevronRight size={16} className="hd-chevron"/>
+      {draggable && <GripVertical size={16} className="hd-title-grip"/>}
+      <strong>{name}</strong>
+      {active && !expanded && <small>当前</small>}
       <span>{count}</span>
     </button>
-    {project.id && <button type="button" aria-label={'查看可视化 '+project.name} title="查看可视化"
-      onClick={()=>projects.showChart(project.id)}><Workflow size={17}/></button>}
-    {project.id && <button type="button" aria-label={'管理项目 '+project.name} title="管理项目"
-      onClick={()=>projects.setEditor(project)}><MoreHorizontal size={18}/></button>}
+    {id && <button type="button" className="hd-project-more" aria-label={'管理项目 '+name}
+      aria-haspopup="dialog" title="项目流程图和更多操作" disabled={projects.saving}
+      onClick={e=>setAnchor(e.currentTarget)}><MoreHorizontal size={18}/></button>}
+    {anchor && <ProjectMenu {...{project,projects,order,index,dismiss,anchor}}/>}
   </div>;
 }
 
@@ -51,16 +137,15 @@ export function ProjectEditor({projects}: {projects:Projects}) {
   const importing = editor === 'import';
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(typeof editor==='string' ? '' : editor.name);
-  const [confirm, setConfirm] = useState(false);
+  const confirm = typeof editor!=='string' && editor.dissolve;
   const [error, setError] = useState('');
   const text = name.trim();
   const duplicate = projects.groups.some(g => (typeof editor==='string' || g.id!==editor.id) && g.name.toLowerCase() === text.toLowerCase());
   const invalid = duplicate ? '这个项目名称已使用' : text && !valid(text) ? '请输入 48 个字符以内的单行名称' : '';
-  const title = importing ? '同步本机项目' : creating ? '新建项目' : confirm ? '解散项目' : '管理项目';
+  const title = importing ? '同步本机项目' : creating ? '新建项目' : confirm ? '解散项目' : '重命名项目';
   function dismiss() {
     if (projects.saving) return;
-    if (confirm) setConfirm(false);
-    else projects.setEditor(undefined);
+    projects.setEditor(undefined);
   }
 
   useLayoutEffect(()=>{
@@ -95,7 +180,6 @@ export function ProjectEditor({projects}: {projects:Projects}) {
       </>}
       {(error || (!confirm && invalid)) && <p role="alert">{error || invalid}</p>}
       <footer>
-        {!importing && !creating && !confirm && <button type="button" className="hd-dissolve" onClick={()=>setConfirm(true)}>解散项目</button>}
         <button type="button" onClick={dismiss}>取消</button>
         <button type="submit" className={confirm?'hd-dissolve':''} disabled={projects.saving || (!importing && !confirm && (!text || !!invalid))}>
           {projects.saving ? '保存中…' : importing ? '合并到服务器' : creating ? '创建' : confirm ? '确认解散' : '保存'}
