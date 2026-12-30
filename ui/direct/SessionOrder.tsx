@@ -147,8 +147,11 @@ function track(down: PointerEvent, button: Element, list: HTMLElement, nodes: HT
     // Each project spans its heading and all visible children. Show an
     // insertion line between whole projects, never a session drop highlight.
     if (kind==='project') {
-      const after=boxes.findIndex(box=>cursor<box.top);
-      to=Math.max(0,Math.min(last-1,after<0 ? last-1 : after-1));
+      // A heading always accepts a swap. Coming up through a tall project,
+      // cross its midpoint before putting the insertion line above it.
+      to=from;
+      while (to>0 && cursor<=Math.max(boxes[to-1].bottom,(boxes[to-1].top+boxes[to].top)/2)) to--;
+      while (to<last-1 && cursor>=boxes[to+1].top) to++;
       marker?.classList.remove('hd-insert-before');
       marker=to===from ? undefined : nodes[to+Number(to>from)];
       marker?.classList.add('hd-insert-before');

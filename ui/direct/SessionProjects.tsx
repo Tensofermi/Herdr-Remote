@@ -58,17 +58,22 @@ function ProjectMenu({project, projects, order, index, dismiss, anchor}:Row & {
   useLayoutEffect(()=>{
     const node=dialog.current!;
     node.showModal();
-    const box=anchor.getBoundingClientRect();
-    const top=box.bottom+4+node.offsetHeight<=window.innerHeight-8 ? box.bottom+4 : box.top-4-node.offsetHeight;
-    node.style.top=Math.max(8,top)+'px';
-    node.style.left=Math.max(8,box.right-node.offsetWidth)+'px';
+    const position=()=>{
+      const box=anchor.getBoundingClientRect();
+      const maxTop=window.innerHeight-node.offsetHeight-8;
+      const top=box.bottom+4<=maxTop ? box.bottom+4 : box.top-4-node.offsetHeight;
+      node.style.top=Math.max(8,Math.min(top,maxTop))+'px';
+      node.style.left=Math.max(8,Math.min(box.right,window.innerWidth-8)-node.offsetWidth)+'px';
+    };
+    position();
     const back=(e:Event)=>{e.preventDefault();dismiss();};
     window.addEventListener('herdr-drawer-back',back);
-    window.addEventListener('resize',dismiss);
+    window.addEventListener('resize',position);
     return ()=>{
       window.removeEventListener('herdr-drawer-back',back);
-      window.removeEventListener('resize',dismiss);
+      window.removeEventListener('resize',position);
       node.close();
+      if (document.activeElement===document.body) anchor.focus({preventScroll:true});
     };
   },[anchor,dismiss]);
   return <dialog ref={dialog} className="hd-edit hd-project-menu" aria-label={project.name+' 的项目操作'}
@@ -93,12 +98,28 @@ export function ProjectHeader({project, projects, order, index, count, searching
   const {id,name}=project;
   const expanded=searching || !project.collapsed;
   const draggable=id && order.sortable;
+  const pending=useRef<HTMLButtonElement>();
+  // Direct keyboard moves render after the server replies. In the draft,
+  // an arrow can become disabled at the boundary. Keep focus on this project.
+  useLayoutEffect(()=>{
+    const button=pending.current;
+    if (!button || projects.saving) return;
+    pending.current=undefined;
+    if (!button.isConnected || (document.activeElement!==button && document.activeElement!==document.body)) return;
+    const target=button.disabled ? button.parentElement?.querySelector<HTMLButtonElement>('.hd-grip') : button;
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'nearest'});
+  },[index,projects.saving,order.arranging]);
+  function step(button:HTMLButtonElement,offset:number) {
+    const to=index+offset;
+    if (!draggable || to<0 || to>=projects.groups.length-1) return;
+    pending.current=button;
+    order.shift(index,to);
+  }
   function keys(e:KeyboardEvent<HTMLButtonElement>) {
     if (!draggable || (!order.arranging && !e.altKey) || !['ArrowUp','ArrowDown'].includes(e.key)) return;
     e.preventDefault();
-    order.shift(index,index+(e.key==='ArrowUp' ? -1 : 1));
-    const node=e.currentTarget;
-    requestAnimationFrame(()=>node.scrollIntoView({block:'nearest'}));
+    step(e.currentTarget,e.key==='ArrowUp' ? -1 : 1);
   }
   if (order.arranging) return <div className="hd-project-head hd-order-row" data-project={id}>
     {id && <button type="button" className="hd-grip" disabled={order.locked} onPointerDown={start}
@@ -107,9 +128,9 @@ export function ProjectHeader({project, projects, order, index, count, searching
     <strong title={name}>{name}</strong>
     {id ? <>
       <button type="button" aria-label={'上移 '+name} disabled={order.locked || !index}
-        onClick={()=>order.shift(index,index-1)}><ChevronUp size={18}/></button>
+        onClick={e=>step(e.currentTarget,-1)}><ChevronUp size={18}/></button>
       <button type="button" aria-label={'下移 '+name} disabled={order.locked || index===projects.groups.length-2}
-        onClick={()=>order.shift(index,index+1)}><ChevronDown size={18}/></button>
+        onClick={e=>step(e.currentTarget,1)}><ChevronDown size={18}/></button>
     </> : <span>固定在底部</span>}
   </div>;
   return <div className="hd-project-head" data-project={id} data-active={active}>

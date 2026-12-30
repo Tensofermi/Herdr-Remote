@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Projects } from './projectSync';
 
 type Order = {revision:number; ids:string[]};
@@ -6,6 +6,7 @@ type Order = {revision:number; ids:string[]};
 export function useProjectOrder(projects:Projects, disabled:boolean, notice:(text:string)=>void) {
   const {groups, revision, saving, grouped} = projects;
   const [draft,setDraft] = useState<Order>();
+  const submitted = useRef<Order>();
   const [undo,setUndo] = useState<Order>();
   const [message,setMessage] = useState('');
   const locked = disabled || saving || !grouped || revision===undefined;
@@ -20,7 +21,9 @@ export function useProjectOrder(projects:Projects, disabled:boolean, notice:(tex
   useEffect(()=>{
     if (draft && draft.revision!==revision) {
       setDraft(undefined);
-      notice('其他设备已修改项目，请核对后重新排序。');
+      // A failed save already reported its own conflict or missing reply.
+      // A later read may even be our own write after a lost response.
+      if (submitted.current!==draft) notice('项目列表已更新，请核对最新顺序。');
     }
     if (undo && undo.revision!==revision) setUndo(undefined);
   },[draft,undo,revision,notice]);
@@ -38,6 +41,7 @@ export function useProjectOrder(projects:Projects, disabled:boolean, notice:(tex
   async function commit(next:string[], reverting=false) {
     if (locked) return;
     if (next.every((id,i)=>ids[i]===id)) { setDraft(undefined); return; }
+    submitted.current=draft;
     const error = await projects.reorder(next, saved=>{
       setDraft(undefined);
       setUndo(reverting ? undefined : {revision:saved,ids});
@@ -56,7 +60,7 @@ export function useProjectOrder(projects:Projects, disabled:boolean, notice:(tex
   }
 
   return {
-    displayed,arranging,locked,message,
+    displayed,arranging,locked,message,changed:arranging && positions.some((id,i)=>ids[i]!==id),
     sortable:!locked && ids.length>1,
     shift,
     begin:()=>{if (!locked) {setMessage('');setDraft({revision,ids});}},

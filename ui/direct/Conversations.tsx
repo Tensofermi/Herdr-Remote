@@ -304,13 +304,17 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
       refresh={a.refresh} select={p=>{const ok=select(p);if(ok&&rail)setLaunch(null);return ok}} recovery={recovery} blocked={blocked} dismiss={()=>setLaunch(null)} notice={notice}/>
   </div>;
   if(launcher&&!rail)return launcher;
-  return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():a.setDrawer(false)}>
+  function closeDrawer() {
+    if (sorting.changed) {notice('请先完成或取消项目排序。');return;}
+    a.setDrawer(false);
+  }
+  return <div className={rail?'rail':'hd-overlay'} onClick={() => editing?cancel():closeDrawer()}>
     <aside className="hd-drawer" role={rail?'navigation':'dialog'} aria-label="会话列表" aria-modal={rail?undefined:true} onClick={e => e.stopPropagation()}
       onTouchStart={e => { start.current=(e.target as Element).closest('.hd-grip') ? 0 : e.touches[0].clientX; }}
       onTouchEnd={e => { if (!sorting.arranging && !editing && !projects.editor && projects.chart===undefined && start.current - e.changedTouches[0].clientX > 80) a.setDrawer(false); }}>
       <div className="hd-row">{rail?.brand||<strong>Herdr Remote</strong>}
         <button aria-label="刷新列表" className="hd-push" onClick={() => {void a.refresh();void projects.refresh();}}><RefreshCw size={19} className={a.loading?'hd-spin':''}/></button>
-        {!rail&&<button aria-label="关闭会话列表" onClick={() => a.setDrawer(false)}><X size={21}/></button>}
+        {!rail&&<button aria-label="关闭会话列表" onClick={closeDrawer}><X size={21}/></button>}
       </div>
       {!sorting.arranging && <>
         <label className="hd-search"><Search size={18}/><input type="search" placeholder="搜索会话" aria-label="搜索会话" value={q} onChange={e=>setQ(e.target.value)}/></label>
@@ -340,15 +344,17 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
         })}
       </div>
       {projects.grouped && !query && <OrderUndo order={sorting}/>}
-      <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
-        disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
-        <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>
-      </button>
-      {rail?.footer||<div className="hd-device-row">
-        <span className="hd-dot"/>
-        {showQuota&&<QuotaButton disabled={blocked} open={showQuota}/>}
-        <button type="button" aria-label="设置" className="hd-device" disabled={blocked} onClick={settings}><Settings2 size={20}/></button>
-      </div>}
+      {!sorting.arranging && <>
+        <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
+          disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
+          <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>
+        </button>
+        {rail?.footer||<div className="hd-device-row">
+          <span className="hd-dot"/>
+          {showQuota&&<QuotaButton disabled={blocked} open={showQuota}/>}
+          <button type="button" aria-label="设置" className="hd-device" disabled={blocked} onClick={settings}><Settings2 size={20}/></button>
+        </div>}
+      </>}
       {projects.chart!==undefined && <ProjectTrack projects={projects}/>}
       {projects.editor && <ProjectEditor projects={projects}/>}
       {editing && <div className="hd-overlay hd-edit" onClick={cancel}>

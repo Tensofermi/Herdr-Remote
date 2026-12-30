@@ -1694,6 +1694,7 @@ async function projectOrder(page,server) {
   const baseline=server.request({op:'save',revision:0,groups:[a,b,c]})
   const click=name=>button(page,name).click()
   const title=g=>button(page,'项目 '+g.name)
+  const focused=async name=>assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),name)
   const order=(...groups)=>page.waitForFunction(ids=>{
     const heads=document.querySelectorAll('.hd-project-head')
     return heads.length===ids.length&&ids.every((id,i)=>heads[i].dataset.project===id)
@@ -1701,6 +1702,10 @@ async function projectOrder(page,server) {
   await connect(page)
   await waitMembers(page,'实验',['w4:p3','w4:p2'])
   await draft(page).fill('调整项目顺序时保留的草稿')
+  // Entering the bottom of an expanded project must not jump above its title.
+  await dragSession(page,title(c),pane(page,2))
+  await order(a,b,c)
+  assert.deepEqual(read(),baseline)
   await title(b).click()
   await dragSession(page,title(c),title(a),true)
   await order(a,b,c)
@@ -1714,6 +1719,12 @@ async function projectOrder(page,server) {
   assert.deepEqual(read().groups,[a,b,c])
   await title(a).press('Alt+ArrowDown')
   await order(b,a,c)
+  await focused('项目 论文')
+  await page.keyboard.press('Alt+ArrowDown')
+  await order(b,c,a)
+  await page.keyboard.press('Alt+ArrowUp')
+  await order(b,a,c)
+  await focused('项目 论文')
   const before=read()
   assert.deepEqual(before.groups,[b,a,c])
 
@@ -1721,6 +1732,17 @@ async function projectOrder(page,server) {
   // several moves writes exactly once without changing any group's members.
   await click('整理项目')
   assert.equal(await page.locator('.hd-list [data-pane-id]').count(),0)
+  await button(page,'下移 实验').press('Enter')
+  await order(a,b,c)
+  await focused('下移 实验')
+  await page.keyboard.press('Enter')
+  await order(a,c,b)
+  await focused('调整项目顺序 实验')
+  await page.keyboard.press('ArrowUp')
+  await order(a,b,c)
+  await page.keyboard.press('ArrowUp')
+  await order(b,a,c)
+  await focused('调整项目顺序 实验')
   await click('上移 评审')
   await order(b,c,a)
   await click('取消排序')
@@ -1747,6 +1769,11 @@ async function projectOrder(page,server) {
   await click('撤销排序')
   await waitMembers(page,'另一端更新',['w4:p1'])
   assert.deepEqual(read(),remote)
+  await button(page,'管理项目 论文').press('Enter')
+  await button(page,'重命名').waitFor()
+  await page.keyboard.press('Escape')
+  await button(page,'重命名').waitFor({state:'hidden'})
+  await focused('管理项目 论文')
   await click('管理项目 论文')
   await click('移到最前')
   await order(a,c,b)
@@ -1757,6 +1784,25 @@ async function projectOrder(page,server) {
   await connect(page)
   await order(a,c,b)
   await waitMembers(page,'另一端更新',['w4:p1'])
+
+  // A refresh can retire a draft before a save, or the server can reject
+  // its revision while finishing. The latter should show only the save error.
+  const [x,y,z]=read().groups
+  await click('整理项目')
+  await click('下移 论文')
+  remote=server.request({op:'save',revision:read().revision,groups:[z,x,y]})
+  await click('刷新列表')
+  await title(b).waitFor()
+  await page.getByText('项目列表已更新，请核对最新顺序。',{exact:true}).waitFor()
+  assert.deepEqual(read(),remote)
+  await click('整理项目')
+  await click('上移 论文')
+  server.race(({op,revision})=>{remote=server.request({op,revision,groups:[y,z,x]})})
+  await click('完成排序')
+  await title(b).waitFor()
+  await page.getByText('其他设备已修改项目，请核对后重试。',{exact:true}).waitFor()
+  assert.deepEqual(read(),remote)
+  assert.equal(await button(page,'撤销排序').count(),0)
 }
 
 async function projectImport(page,server) {
