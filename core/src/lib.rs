@@ -22,6 +22,7 @@ mod diagnostics;
 mod fault;
 #[cfg(feature = "desktop")]
 mod files;
+mod projects;
 mod reader;
 mod session;
 mod ssh;

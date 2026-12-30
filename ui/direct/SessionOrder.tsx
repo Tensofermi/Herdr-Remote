@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent as ReactPointer } from 'react';
 import { GripVertical } from 'lucide-react';
-import { terminalKey as key, type Projects } from './SessionProjects';
+import { terminalKey as key, type Projects } from './projectSync';
 import { pinned } from './SessionNames';
 import type { Pane } from './agentStatus';
 
@@ -29,7 +29,10 @@ export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () 
   function move(from: number, destination: string, target?: number) {
     if (!grouped || disabled || !isCurrent() || target === from) return;
     const source = rows[from];
-    const members = rows.filter(r => r.group.id === destination && r !== source);
+    // Only reorder the visible peer class in shared projects. A local pin
+    // must not move to the top on every other device as a side effect.
+    const members = rows.filter(r => r.group.id === destination && r !== source &&
+      (!destination || r.pin===source.pin));
     const sameGroup = source.group.id === destination;
     if (target === undefined && sameGroup) return;
     const ids = members.map(({p})=>key(p));
@@ -44,7 +47,7 @@ export function useSessionOrder(panes: Pane[], disabled: boolean, isCurrent: () 
       }
     }
     ids.splice(at, 0, key(source.p));
-    projects.move(source.p, destination, ids);
+    void projects.move(source.p, destination, ids);
   }
 
   function controls(from: number, title: string) {

@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.6 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.6 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.6 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.7 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.7 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.7 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -62,9 +62,9 @@ Android 首次可能需要允许此来源安装应用，返回后点「继续安
 
 - **项目**。点「新建项目」并命名，再把会话左侧的六点手柄拖到项目名上。也可点会话右侧的「…」选择「所属项目」。点项目名折叠或展开，点项目旁的「…」改名或解散。没有归属的会话都在「未分组」，解散项目不会关闭终端。
 - **最近更新**。展开全部会话，按已确认的会话记录最后写入时间从新到旧排列，工具活动也可能更新时间。时间相同的保留服务器顺序，取不到时间的排在末尾。这里不能手动排序或置顶。
-- **待定**。按钮暂未启用。
+- **可视化**。每个命名项目都有一张可编辑的流程图。点项目名旁的连线图标可直接打开。也能导入原有的 `.track` 文件，或让 Agent 修改图表。[三端同步与图表用法](docs/projects.md)
 
-在「项目」中，置顶会话排在各自组内的前面。组内可以分别拖动置顶和普通会话排序，拖到边缘会自动滚动。电脑上也能拖动整行，或选中手柄按 ↑ ↓。搜索会临时展开匹配的项目，清空关键词即可继续拖动。项目和顺序按本机的服务器连接保存，升级会沿用原有的置顶和排序，不改变服务器上的 Herdr 布局。
+在「项目」中，置顶会话排在各自组内的前面。组内可以分别拖动置顶和普通会话排序，拖到边缘会自动滚动。电脑上也能拖动整行，或选中手柄按 ↑ ↓。搜索会临时展开匹配的项目，清空关键词即可继续拖动。同一服务器账号共享项目名、会话归属、组内顺序和图表。置顶、折叠、视图和未分组的排序保存在各自设备。升级后如有 0.7.6 的本机项目，点「同步本机项目」确认合并。
 
 「设置」里的「发送后自动滚到底部」默认开启。关闭后，在长对话中发送消息会保留当前阅读位置。想继续跟随新消息时，点「回到最新」。这个偏好保存在本机。
 

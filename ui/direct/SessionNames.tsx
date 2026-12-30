@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useRef, useState, type ReactNode } from 'react';
 import { kinds, launchers, scope } from './profiles';
 import type { Pane } from './agentStatus';
-import type { Projects } from './SessionProjects';
+import type { Projects } from './projectSync';
 import type { RenameResult } from './wire.generated';
 
 // Local notes and pins belong to one terminal on this device. Never send
@@ -38,7 +38,9 @@ export function SessionNames({ gen, pane, live, title, original, isCurrent, refr
   dismiss, pending, confirm, projects, children }: Props) {
   const [note, setNote] = useState(() => localNote(pane));
   const [pin, setPin] = useState(() => pinned(pane));
-  const [group, setGroup] = useState(() => projects?.position(pane)?.group ?? '');
+  const originalGroup = projects?.position(pane)?.group ?? '';
+  const [selection, setSelection] = useState<{group:string; base:string}>();
+  const group = selection?.group ?? originalGroup;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [reply, setReply] = useState<RenameResult>();
@@ -84,8 +86,10 @@ export function SessionNames({ gen, pane, live, title, original, isCurrent, refr
       }
       try {
         localSettings(pane, note, pin);
-        if (projects && !projects.move(pane, group)) {
-          setError('无法保存所属项目，请检查本机存储空间。');
+        if (projects && selection && group!==originalGroup &&
+            (selection.base!==originalGroup || !await projects.move(pane,group))) {
+          setSelection(undefined);
+          setError('项目已变化或保存失败，请核对后重新选择。');
           return;
         }
       } catch {
@@ -130,7 +134,7 @@ export function SessionNames({ gen, pane, live, title, original, isCurrent, refr
       {!stable && pane.agent && <small className="hs-local-only">确认会话 ID 后即可设置共享名称。</small>}
       {projects && projects.groups.length > 1 && <label>所属项目
         <select className="hd-project-select" aria-label="所属项目" value={group} disabled={saving}
-          onChange={e=>setGroup(e.target.value)}>
+          onChange={e=>setSelection({group:e.target.value,base:originalGroup})}>
           {projects.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
       </label>}

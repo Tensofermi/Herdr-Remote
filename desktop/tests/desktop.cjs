@@ -5,6 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const {chromium} = require('playwright')
 const fixture = require('./fixture.cjs')
+const {projectServer,waitMembers} = require('./projects.cjs')
 const root = path.resolve(__dirname,'..')
 const out = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'herdr-desktop-qa-'))
 const pdf = {name:'note.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n%%EOF\n')}
@@ -1531,10 +1532,12 @@ async function projectUpgrade(page) {
   await button(page,'创建').click()
   await button(page,'项目 调研').click()
   await dragSession(page,pane(page,1),button(page,'项目 调研'))
+  await waitMembers(page,'调研',['w4:p1'])
   assert.equal(await button(page,'项目 调研').getAttribute('aria-expanded'),'true')
   assert.deepEqual(await rows(),[previous[2],previous[0],previous[1],previous[3]])
   await page.reload()
   await connect(page)
+  await button(page,'项目 调研').waitFor()
   assert.deepEqual(await rows(),[previous[2],previous[0],previous[1],previous[3]])
   await page.evaluate(()=>{
     const key='herdr.servers.v1'
@@ -1544,7 +1547,12 @@ async function projectUpgrade(page) {
   })
   await page.reload()
   await connect(page)
-  assert.equal(await button(page,'项目 调研').count(),0)
+  // A second profile on the same account sees the remote project, but
+  // neither the original profile's pin nor its ungrouped sort order.
+  await button(page,'项目 调研').waitFor()
+  await button(page,'管理会话 '+previous[0]).click()
+  assert(!await page.getByLabel('置顶会话').isChecked())
+  await button(page,'取消').click()
   assert.deepEqual(await rows(),['w4:p1','w4:p2','w4:p3','w4:p4'])
 }
 
@@ -1570,18 +1578,7 @@ async function sessionProjects(page) {
     assert.equal(await page.locator('.hd-project-head,.hd-list .hd-grip').count(),0)
     assert.deepEqual(await visible(),ids.map(n=>'w4:p'+n))
   }
-  async function members(name,...ids) {
-    const actual=await group(name).evaluate(button=>{
-      const ids=[]
-      let row=button.closest('.hd-project-head').nextElementSibling
-      while(row && !row.matches('.hd-project-head')){
-        if(row.matches('.hd-option'))ids.push(row.querySelector('[data-pane-id]').dataset.paneId)
-        row=row.nextElementSibling
-      }
-      return ids.sort()
-    })
-    assert.deepEqual(actual,ids.map(n=>'w4:p'+n).sort(),name)
-  }
+  const members=(name,...ids)=>waitMembers(page,name,ids.map(n=>'w4:p'+n),false)
   async function unchanged(text) {
     assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
     assert.equal(await draft(page).inputValue(),text)
@@ -1589,7 +1586,7 @@ async function sessionProjects(page) {
       assert.equal((await calls(page,cmd)).length,0,cmd)
   }
   await members('未分组',1,2,3,4)
-  assert(await button(page,'待定').isDisabled())
+  assert(await button(page,'可视化').isEnabled())
   await grip(3).press('ArrowUp')
   await click('管理会话 w4:p4')
   await page.getByLabel('置顶会话').check()
@@ -1672,12 +1669,291 @@ async function sessionProjects(page) {
   await button(page,'确认解散').waitFor()
   await snapshot(page,'session-project-dissolve')
   await click('确认解散')
-  assert.equal(await group('模型验证').count(),0)
+  await group('模型验证').waitFor({state:'detached'})
   await members('未分组',1,3,4)
   await members('审阅',2)
   await click('最近更新')
   await recent(2,3,1,4)
   await unchanged('解散项目不关闭会话')
+}
+
+async function createProject(page,name) {
+  await button(page,'新建项目').click()
+  await page.getByLabel('项目名称',{exact:true}).fill(name)
+  await button(page,'创建').click()
+  await button(page,'项目 '+name).waitFor()
+}
+
+async function projectImport(page,server) {
+  const cloud={id:'a'.repeat(32),name:'云端原有',members:[]}
+  const baseline=server.request({op:'save',revision:0,groups:[cloud]})
+  // Reproduce the 0.7.6 local layout, including its non-hex project ID.
+  await page.evaluate(()=>{
+    const scope='demo@SHA256:'+'A'.repeat(43)
+    const keys=qa.panes.map(p=>JSON.stringify([p.pane_id,p.terminal_id]))
+    localStorage.setItem('herdr.projects.v1.'+scope,JSON.stringify({grouped:true,groups:[
+      {id:'123-456-789-1011',name:'旧版调研',members:[keys[2],keys[1]],collapsed:false},
+      {id:'',name:'未分组',members:[keys[3],keys[0]],collapsed:false},
+    ]}))
+  })
+  await connect(page)
+  await button(page,'项目 云端原有').waitFor()
+  await button(page,'同步本机项目').click()
+  await button(page,'合并到服务器').waitFor()
+  assert.deepEqual(server.request({op:'read'}),baseline,'legacy data requires explicit import')
+  await snapshot(page,'project-import')
+  await button(page,'合并到服务器').click()
+  await waitMembers(page,'旧版调研',['w4:p3','w4:p2'])
+  await waitMembers(page,'未分组',['w4:p4','w4:p1'])
+  const after=server.request({op:'read'})
+  assert.equal(after.groups.length,2)
+  assert(after.groups.some(g=>g.id===cloud.id&&g.name===cloud.name))
+  assert.equal(after.groups.find(g=>g.name==='旧版调研').members.length,2)
+  await page.reload()
+  await connect(page)
+  await waitMembers(page,'旧版调研',['w4:p3','w4:p2'])
+  await waitMembers(page,'未分组',['w4:p4','w4:p1'])
+  assert.equal(await button(page,'同步本机项目').count(),0)
+  assert.deepEqual(server.request({op:'read'}),after,'reload must not reimport')
+}
+
+async function projectSync(page,server) {
+  const read=()=>server.request({op:'read'})
+  await connect(page)
+  await draft(page).fill('项目同步不应发送此草稿')
+  await createProject(page,'两端共享')
+  const project=button(page,'项目 两端共享')
+  await dragSession(page,pane(page,2),project)
+  await waitMembers(page,'两端共享',['w4:p2'])
+  await dragSession(page,pane(page,3),project)
+  await waitMembers(page,'两端共享',['w4:p2','w4:p3'])
+  const {groups,revision}=read()
+  assert.equal(groups.length,1)
+  assert.deepEqual(groups[0].members,await page.evaluate(()=>qa.panes.slice(1,3).map(p=>'s:agy:'+p.sessionId)))
+  await project.click()
+  await button(page,'管理会话 w4:p4').click()
+  await page.getByLabel('置顶会话').check()
+  await button(page,'保存').click()
+  await waitMembers(page,'未分组',['w4:p4','w4:p1'])
+  await button(page,'最近更新').click()
+  assert.equal(read().revision,revision,'pinning, folding and view are local')
+
+  // This browser context has no access to the first device's localStorage.
+  const errors=[], origin=new URL(page.url()).origin
+  const other=await mockDevice(page.context().browser(),origin,'second-device',errors,server)
+  try {
+    await other.goto(origin)
+    await connect(other)
+    await waitMembers(other,'两端共享',['w4:p2','w4:p3'])
+    await waitMembers(other,'未分组',['w4:p1','w4:p4'])
+    await other.locator('.hd-option').filter({has:pane(other,3)}).locator('.hd-grip').press('ArrowUp')
+    await waitMembers(other,'两端共享',['w4:p3','w4:p2'])
+    await button(other,'管理项目 两端共享').click()
+    await other.getByLabel('项目名称',{exact:true}).fill('已在第二台修改')
+    await button(other,'保存').click()
+    await button(other,'项目 已在第二台修改').waitFor()
+    assert.deepEqual(read().groups,[{...groups[0],name:'已在第二台修改',members:[...groups[0].members].reverse()}])
+    assert.deepEqual([...errors,...await other.evaluate(()=>qa.errors)],[])
+  } finally { await other.close() }
+
+  await button(page,'项目视图').click()
+  await button(page,'刷新列表').click()
+  const renamed=button(page,'项目 已在第二台修改')
+  await renamed.waitFor()
+  assert.equal(await renamed.getAttribute('aria-expanded'),'false')
+  await renamed.click()
+  await waitMembers(page,'已在第二台修改',['w4:p3','w4:p2'])
+  await waitMembers(page,'未分组',['w4:p4','w4:p1'])
+  await snapshot(page,'project-sync')
+  await button(page,'管理项目 已在第二台修改').click()
+  await page.getByLabel('项目名称',{exact:true}).fill('过期的重命名')
+  server.race(({op})=>{
+    assert.equal(op,'save')
+    const {revision,groups}=read()
+    groups[0].name='另一端抢先修改'
+    server.request({op,revision,groups})
+  })
+  await button(page,'保存').click()
+  await page.getByText(/其他设备已修改项目/).first().waitFor()
+  assert.equal(read().groups[0].name,'另一端抢先修改')
+  assert.equal(await page.getByLabel('输入草稿',{exact:true}).inputValue(),'项目同步不应发送此草稿')
+  assert.equal((await calls(page,'herdr_send')).length,0)
+  await snapshot(page,'project-conflict')
+}
+
+async function projectPinRace(page,server) {
+  const [first,second]=await page.evaluate(()=>qa.panes.slice(1,3).map(p=>'s:agy:'+p.sessionId))
+  const {revision,groups}=server.request({op:'save',revision:0,groups:[
+    {id:'a'.repeat(32),name:'原项目',members:[first]},
+    {id:'b'.repeat(32),name:'新项目',members:[second]},
+  ]})
+  await connect(page)
+  await waitMembers(page,'原项目',['w4:p2'])
+  const manage=button(page,'管理会话 w4:p2'), pin=page.getByLabel('置顶会话')
+  const selected=page.getByLabel('所属项目',{exact:true}).locator('option:checked')
+  await manage.click()
+  assert.equal(await selected.innerText(),'原项目')
+  await pin.check()
+
+  // The editor is open when a focus refresh picks up the other device's move.
+  groups[0].members=[]
+  groups[1].members.push(first)
+  const remote=server.request({op:'save',revision,groups})
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await waitMembers(page,'新项目',['w4:p3','w4:p2'])
+  await button(page,'保存').click()
+  await pin.waitFor({state:'hidden'})
+  await waitMembers(page,'新项目',['w4:p2','w4:p3'])
+  assert.deepEqual(server.request({op:'read'}),remote)
+  assert(!(await calls(page,'herdr_projects')).some(c=>c.request.op==='save'))
+  await manage.click()
+  assert(await pin.isChecked())
+  assert.equal(await selected.innerText(),'新项目')
+  await button(page,'取消').click()
+}
+
+async function projectRecovery(page,server) {
+  const sheet=page.locator('.hs-sheet')
+  async function resume(index,n) {
+    await button(page,'历史会话').click()
+    const row=sheet.locator('[data-session-id]').nth(index)
+    const id=await row.getAttribute('data-session-id')
+    await row.click()
+    await button(sheet,'恢复选中会话').click()
+    await pane(page,n).waitFor()
+    await sheet.waitFor({state:'hidden'})
+    assert.equal((await calls(page,'herdr_launch')).at(-1).sessionId,id)
+    return id
+  }
+  await connect(page)
+  await createProject(page,'恢复验证')
+  const id=await resume(1,5)
+  await dragSession(page,pane(page,5),button(page,'项目 恢复验证'))
+  await waitMembers(page,'恢复验证',['w4:p5'])
+  const saved=server.request({op:'read'})
+  assert.deepEqual(saved.groups[0].members,['s:codex:'+id])
+  await button(page,'管理会话 w4:p5').click()
+  await button(page,'关闭终端').click()
+  await button(page,'确认关闭').click()
+  await pane(page,5).waitFor({state:'detached'})
+  assert.deepEqual(server.request({op:'read'}),saved)
+
+  // Reload resets the simulated terminal allocator. A different conversation
+  // with the same title now reuses p5, while the original UUID reopens on p6.
+  await page.reload()
+  await connect(page)
+  await waitMembers(page,'恢复验证',[])
+  assert.notEqual(await resume(0,5),id)
+  await waitMembers(page,'恢复验证',[])
+  assert.equal(await resume(1,6),id)
+  await waitMembers(page,'恢复验证',['w4:p6'])
+  await waitMembers(page,'未分组',['w4:p1','w4:p2','w4:p3','w4:p4','w4:p5'],false)
+  assert.deepEqual(server.request({op:'read'}),saved)
+  await snapshot(page,'project-recovery')
+}
+
+async function projectCharts(page,server) {
+  const dialog=page.getByRole('dialog',{name:'项目可视化'})
+  const click=name=>button(dialog,name).click()
+  const field=name=>dialog.getByLabel(name,{exact:true})
+  const picker=field('切换项目'), source=field('图表源码')
+  const waitText=text=>page.waitForFunction(text=>
+    document.querySelector('textarea[aria-label="图表源码"]')?.value===text,text)
+  const track=id=>server.request({op:'track',id})
+  await connect(page)
+  await draft(page).fill('图表编辑独立于当前草稿')
+  await button(page,'可视化').click()
+  await button(dialog,'新建项目').waitFor()
+  assert.equal(await picker.count(),0)
+  await snapshot(page,'visualization-empty')
+  await click('新建项目')
+  await page.getByLabel('项目名称',{exact:true}).fill('实验流程')
+  await button(page,'创建').click()
+  await field('项目画布').waitFor()
+  await click('添加步骤')
+  await field('步骤标题').fill('核对样本')
+  await field('步骤备注').fill('逐项确认输入')
+  await field('步骤状态').selectOption('done')
+  await click('添加下一步')
+  await field('步骤标题').fill('复跑实验')
+  await click('关闭详情')
+  await button(dialog,'步骤 核对样本').waitFor()
+  await button(dialog,'步骤 复跑实验').waitFor()
+  await click('适应画布')
+  await snapshot(page,'visualization-steps')
+  await click('源码')
+  const first=await source.inputValue()
+  for(const text of ['核对样本','逐项确认输入','复跑实验','done'])assert(first.includes(text),text)
+  await click('保存图表')
+  await click('关闭可视化')
+  await dialog.waitFor({state:'hidden'})
+  const [project]=server.request({op:'read'}).groups
+  assert.equal(track(project.id).text,first)
+  await createProject(page,'评审')
+  await page.reload()
+  await connect(page)
+  await button(page,'项目 实验流程').waitFor()
+  await button(page,'可视化').click()
+  await picker.waitFor()
+  assert.deepEqual((await picker.locator('option').allTextContents()).sort(),['实验流程','评审'].sort())
+  await picker.selectOption({label:'评审'})
+  await click('源码')
+  await waitText('# 评审\n')
+  const secondId=await picker.inputValue()
+  assert.notEqual(secondId,project.id)
+  const example=[
+    '# 评审','plan: 研究方案 [done]','data: 整理数据 [done]','model: 模型训练 [doing]',
+    'baseline: 基线复现 [done]','results: 结果对比 [todo]','review: 人工复核 [blocked]',
+    '  还需补充一个样本。','report: 完成报告 [todo]',
+    'plan -> data -> model -> results -> report','data -> baseline -> results',
+    'data -> review -> report','',
+  ].join('\n')
+  await dialog.locator('input[type=file]').setInputFiles({name:'review.track',mimeType:'text/plain',buffer:Buffer.from(example)})
+  await waitText(example)
+  await click('撤销')
+  await waitText('# 评审\n')
+  await click('重做')
+  await waitText(example)
+  await click('图表')
+  await click('适应画布')
+  await button(dialog,'步骤 结果对比').waitFor()
+  await click('复制给 Agent')
+  assert((await page.evaluate(()=>qa.copied)).includes(example))
+  await dialog.getByText(/已复制项目图/).waitFor({state:'hidden'})
+  await snapshot(page,'visualization-import')
+  await click('撤销')
+  await click('源码')
+  await waitText('# 评审\n')
+  await click('图表')
+  await picker.selectOption({label:'实验流程'})
+  await click('源码')
+  await waitText(first)
+  assert.equal(await picker.inputValue(),project.id)
+  await click('复制文件路径')
+  assert((await page.evaluate(()=>qa.copied)).includes(project.id))
+
+  const mine=first.replace('核对样本','本机修改')
+  const theirs=first.replace('核对样本','另一台设备修改')
+  await source.fill(mine)
+  server.race(({op,id,revision})=>{
+    assert.equal(op,'saveTrack')
+    assert.equal(id,project.id)
+    assert(!server.request({op,id,revision,text:theirs}).conflict)
+  })
+  await click('保存图表')
+  await dialog.getByText(/服务器上的图表已更新/).first().waitFor()
+  assert.equal(track(project.id).text,theirs)
+  assert.equal(await source.inputValue(),mine)
+  await snapshot(page,'visualization-conflict')
+  await click('保留我的修改')
+  assert.equal(track(project.id).text,theirs,'preserving a draft must not overwrite the other device')
+  await click('保存图表')
+  await click('关闭可视化')
+  await dialog.waitFor({state:'hidden'})
+  assert.equal(track(project.id).text,mine)
+  assert.equal(track(secondId).text,'# 评审\n')
+  for(const cmd of ['herdr_focus','herdr_send','herdr_key','herdr_rename','herdr_finish','herdr_launch'])
+    assert.equal((await calls(page,cmd)).length,0,cmd)
 }
 
 async function sessionOrder(page) {
@@ -1781,6 +2057,26 @@ async function reconnect(page) {
   assert.equal((await calls(page,'herdr_open')).length,12)
 }
 
+async function mockDevice(browser,origin,name,errors,projects) {
+  const small=name==='device'||name==='sessions'
+  const page=await browser.newPage({
+    viewport:small?{width:920,height:650}:{width:1320,height:860},
+    locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce',
+  })
+  page.setDefaultTimeout(7000)
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url())
+    if (url.origin===origin || ['data:','blob:'].includes(url.protocol)) return route.continue()
+    errors.push('Blocked external request: '+url.origin)
+    return route.abort()
+  })
+  const system=name==='device'?null:name==='system-keys'?['id_ed25519','id_rsa']:'id_ed25519'
+  await page.addInitScript(fixture,{blank:name==='servers',system,blocked:name==='invalid'})
+  await projects.attach(page)
+  return page
+}
+
 async function main() {
   console.log('Mock screenshots:',out)
   const {preview}=await import('vite')
@@ -1798,32 +2094,20 @@ async function main() {
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['session-projects',sessionProjects],
-      ['project-upgrade',projectUpgrade],['sidebar-size',sidebarSize],
+      ['project-upgrade',projectUpgrade],['project-import',projectImport],['project-sync',projectSync],
+      ['project-pin-race',projectPinRace],['project-recovery',projectRecovery],
+      ['project-charts',projectCharts],['sidebar-size',sidebarSize],
       ['reading-width',readingWidth],['reading-position',readingPosition],['scroll-after-send',scrollAfterSend],
       ['appearance',appearance],['app-updates',appUpdates],['quota',accountQuota],['quota-timer',quotaTimer],
     ]
     const failed=[]
     for (const [name,test] of cases) {
-      const small=name==='device'||name==='sessions'
-      const page=await browser.newPage({
-        viewport:small?{width:920,height:650}:{width:1320,height:860},
-        locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce',
-      })
-      page.setDefaultTimeout(7000)
-      const errors=[]
-      page.on('pageerror',e=>errors.push(e.message))
-      await page.route('**/*',route=>{
-        const url=new URL(route.request().url())
-        if (url.origin===origin || ['data:','blob:'].includes(url.protocol)) return route.continue()
-        errors.push('Blocked external request: '+url.origin)
-        return route.abort()
-      })
-      const system=name==='device'?null:name==='system-keys'?['id_ed25519','id_rsa']:'id_ed25519'
-      await page.addInitScript(fixture,{blank:name==='servers',system,blocked:name==='invalid'})
+      const errors=[], projects=projectServer()
+      const page=await mockDevice(browser,origin,name,errors,projects)
       if (test===timeline||test===parts||test===identityRecovery||test===agentStatus||test===quotaTimer) await page.clock.install()
       try {
         await page.goto(origin)
-        await test(page)
+        await test(page,projects)
         assert.deepEqual([...errors,...await page.evaluate(()=>qa.errors)],[])
         console.log('PASS',name)
       } catch (e) {

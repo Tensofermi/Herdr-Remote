@@ -1,6 +1,7 @@
 // See docs/android.md. Local Vite + mocked mobile interfaces, no real credentials or SSH.
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict')
 const {chromium} = require('playwright')
+const {projectServer,waitMembers} = require('../../desktop/tests/projects.cjs')
 const client = path.join(__dirname, '..')
 const prod=process.argv.includes('--production')
 const outDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'herdr-qa-'))
@@ -163,6 +164,12 @@ function bridge({photoPath,model,panes,harnesses}) {
           state.gen=gen;state.opens.push({gen,cols,rows});return
         case 'herdr_resize': state.resizes.push({gen,cols,rows});return
         case 'herdr_ping': return
+        case 'herdr_projects': {
+          if(!gen||gen!==state.gen||Object.keys(args).length!==2||!args.request)fail('unexpected projects request')
+          checkAction(cmd)
+          const result=await window.mockProjects(args.request).catch(e=>fail(e.message))
+          return reply(cmd,result)
+        }
         case 'herdr_quota': {
           const {mode}=args
           if(!gen||gen!==state.gen||!['cache','auto','refresh'].includes(mode)||Object.keys(args).length!==2)
@@ -1220,7 +1227,7 @@ async function sidebarTouchOrder({page,drawer,cdp,tap,read,ok}) {
   }
 }
 
-async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok}) {
+async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok,projects}) {
   const viewport=page.viewportSize()
   const saved=await swapSidebarPrefs(page)
   const list=drawer.locator('.hd-list')
@@ -1267,7 +1274,14 @@ async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok}) {
     await page.setViewportSize({width:320,height:900})
     await connect()
     await ungrouped.waitFor()
-    assert(await role('待定').isDisabled())
+    assert(await role('可视化').isEnabled())
+    const dialog=page.getByRole('dialog',{name:'项目可视化'})
+    await tap('可视化')
+    await dialog.getByRole('button',{name:'新建项目',exact:true}).waitFor()
+    assert.equal(await dialog.getByLabel('切换项目').count(),0)
+    assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
+    await dialog.waitFor({state:'hidden'})
+    assert(await drawer.isVisible())
     assert(await role('最近更新').isVisible())
     await tap('新建项目')
     await field.fill(name)
@@ -1282,7 +1296,11 @@ async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok}) {
     await drag(project,'touchCancel')
     assert((await members(ungrouped)).includes(agy1.pane_id),'cancel must keep the original group')
     await drag(project)
-    assert.deepEqual(await members(project),[agy1.pane_id])
+    await waitMembers(page,name,[agy1.pane_id])
+    const remote=projects.request({op:'read'})
+    assert.equal(remote.groups.length,1)
+    assert.equal(remote.groups[0].name,name)
+    assert.deepEqual(remote.groups[0].members,['s:agy:'+agy1.sessionId])
     assert(!(await members(ungrouped)).includes(agy1.pane_id))
     await view('projects-narrow',320,640)
     assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
@@ -1324,15 +1342,82 @@ async function sidebarProjects({page,drawer,cdp,role,tap,view,read,ok}) {
     await item.waitFor()
     assert.equal(await project.getAttribute('aria-expanded'),'true')
     assert.deepEqual(await members(project),[agy1.pane_id])
+    assert.deepEqual(projects.request({op:'read'}),remote,'pin, view and fold changes stay on the device')
     await drag(ungrouped)
+    await waitMembers(page,name,[])
+    assert.deepEqual(projects.request({op:'read'}).groups,[{...remote.groups[0],members:[]}])
     assert((await members(ungrouped)).includes(agy1.pane_id))
     assert.deepEqual(await members(project),[])
     await noActions()
     ok('320px projects, Android Back, touch moves, persistent collapse, newest-first view independent of pins and projects')
+
+    // Let Chromium finish the preceding drag's fling before tapping refresh.
+    await page.waitForTimeout(400)
+    await projectCharts({page,drawer,dialog,projects,role,tap,view,ok})
+    await noActions()
   } finally {
+    projects.request({op:'save',revision:projects.request({op:'read'}).revision,groups:[]})
     await swapSidebarPrefs(page,saved)
     await page.setViewportSize(viewport)
   }
+}
+
+async function projectCharts({page,drawer,dialog,projects,role,tap,view,ok}) {
+  const field=name=>dialog.getByLabel(name,{exact:true})
+  const picker=field('切换项目'),source=field('图表源码')
+  const back=async()=>assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
+  const {revision,groups}=projects.request({op:'read'})
+  const other={id:'e'.repeat(32),name:'另一端创建',members:[]}
+  projects.request({op:'save',revision,groups:[other,...groups]})
+  // Keep the synthetic server outside the phone's storage. Pull in a new
+  // project while the drawer is open, then edit only its chart by touch.
+  await tap('刷新列表')
+  await role('项目 '+other.name).waitFor()
+  await tap('可视化')
+  await picker.waitFor()
+  assert.deepEqual((await picker.locator('option').allTextContents()).sort(),[other.name,groups[0].name].sort())
+  await picker.selectOption({label:other.name})
+  await tap('添加步骤')
+  await field('步骤标题').fill('检查手机布局')
+  await tap('关闭详情')
+  await role('步骤 检查手机布局').waitFor()
+  await view('visualization-narrow',320,640)
+  assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await tap('保存图表')
+  await role('关闭可视化').tap({trial:true})
+  await back()
+  await dialog.waitFor({state:'hidden'})
+  assert(await drawer.isVisible(),'Back dismisses the visualization without closing the drawer')
+  const track=()=>projects.request({op:'track',id:other.id})
+  const stored=track()
+  assert(stored.text.includes('检查手机布局'))
+  assert.equal(projects.request({op:'track',id:groups[0].id}).text,'# '+groups[0].name+'\n')
+
+  await tap('可视化')
+  await picker.selectOption({label:other.name})
+  await role('步骤 检查手机布局').waitFor()
+  await tap('源码')
+  assert.equal(await source.inputValue(),stored.text)
+  const mine=stored.text.replace('检查手机布局','手机未保存修改')
+  const updated=stored.text.replace('检查手机布局','另一端已保存')
+  await source.fill(mine)
+  assert(!projects.request({op:'saveTrack',id:other.id,revision:stored.revision,text:updated}).conflict)
+  await tap('刷新图表')
+  await dialog.getByText(/服务器上的图表已更新/).first().waitFor()
+  assert.equal(await source.inputValue(),mine)
+  await view('visualization-conflict',390,844)
+  await tap('载入新版')
+  await page.waitForFunction(text=>document.querySelector('textarea[aria-label="图表源码"]')?.value===text,updated)
+  await source.fill(mine)
+  await back()
+  await role('放弃修改').waitFor()
+  assert(await dialog.isVisible())
+  await view('visualization-discard',320,640)
+  await tap('放弃修改')
+  await dialog.waitFor({state:'hidden'})
+  assert(await drawer.isVisible())
+  assert.equal(track().text,updated)
+  ok('touch chart editing, project isolation, refresh conflict, load latest and Android Back discard protection')
 }
 
 async function sidebarFont({page,drawer,role,tap,view,ok}) {
@@ -1838,6 +1923,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     })
     await context.addInitScript(bridge,{photoPath,model,panes,harnesses})
     page=await context.newPage()
+    const projects=projectServer()
+    await projects.attach(page)
     page.setDefaultTimeout(5500)
     page.on('pageerror',e=>{errors.push(e.stack||e.message);console.error('page error',e.stack||e.message)})
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
@@ -2213,7 +2300,7 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     assert.deepEqual((await read()).errors,[])
     await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
     assert.deepEqual((await read()).errors,[])
-    await sidebarProjects({page,drawer,cdp,role,tap,view,read,ok})
+    await sidebarProjects({page,drawer,cdp,role,tap,view,read,ok,projects})
     assert.deepEqual((await read()).errors,[])
     await sidebarFont({page,drawer,role,tap,view,ok})
     assert.deepEqual((await read()).errors,[])

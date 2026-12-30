@@ -1,6 +1,6 @@
 [package]
 name = "herdr-android"
-version = "0.7.6"
+version = "0.7.7"
 description = "Herdr Remote for Android"
 edition = "2021"
 publish = false

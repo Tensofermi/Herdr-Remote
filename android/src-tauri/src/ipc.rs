@@ -109,6 +109,15 @@ pub(crate) async fn herdr_quota(
 }
 
 #[tauri::command]
+pub(crate) async fn herdr_projects(
+    state: State<'_, Arc<Sessions>>,
+    gen: u64,
+    request: serde_json::Value,
+) -> Result<String, String> {
+    state.inner().projects(gen, request).await
+}
+
+#[tauri::command]
 pub(crate) async fn herdr_ping(state: State<'_, Arc<Sessions>>, gen: u64) -> Result<(), String> {
     state.inner().ping(gen).await
 }

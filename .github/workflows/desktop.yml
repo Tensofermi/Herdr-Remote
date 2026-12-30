@@ -25,7 +25,7 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run test:history
-      - run: node --test ui/tests/speechPlayer.test.mjs
+      - run: node --test ui/tests/speechPlayer.test.mjs ui/tests/track.test.mjs
       - run: npm run build -w desktop
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:ui -w desktop

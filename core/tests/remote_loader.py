@@ -12,7 +12,7 @@ def load(name):
     parts = [path]
     if name == "herdr_identity":
         parts = [REMOTE / "providers" / (agent + ".py") for agent in ("codex", "claude", "agy")] + parts
-    elif name == "herdr_manage":
+    elif name in ("herdr_manage", "herdr_projects"):
         parts = [REMOTE / "herdr_aliases.py"] + parts
     elif name == "herdr_quota":
         parts = [REMOTE / "herdr_aliases.py", REMOTE / "herdr_quota_providers.py"] + parts

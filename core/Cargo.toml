@@ -1,6 +1,6 @@
 [package]
 name = "herdr-core"
-version = "0.7.6"
+version = "0.7.7"
 description = "Pinned SSH transport and session controls for Herdr"
 edition = "2021"
 publish = false

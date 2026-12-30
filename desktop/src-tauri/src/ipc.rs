@@ -105,6 +105,7 @@ relay! {
     herdr_ping => ping() -> ();
     herdr_diagnose => diagnose() -> herdr_core::Diagnostics;
     herdr_quota => quota(mode: String) -> String;
+    herdr_projects => projects(request: serde_json::Value) -> String;
     herdr_panes => pane_updates(probe: Option<bool>) -> String;
     herdr_catalog => catalog(kind: String) -> String;
     herdr_models => models(kind: String) -> String;
@@ -237,6 +238,7 @@ pub(crate) fn run() {
             herdr_ping,
             herdr_diagnose,
             herdr_quota,
+            herdr_projects,
             herdr_panes,
             herdr_catalog,
             herdr_models,

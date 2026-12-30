@@ -83,3 +83,6 @@ dialog.hd-edit.hd-project-dialog[open] {
 .hd-edit.hd-project-dialog footer button { padding:0 14px; min-height:38px; }
 .hd-edit.hd-project-dialog .hd-dissolve { color:var(--danger); margin-right:auto; padding:0; }
 .hd-edit.hd-project-dialog button[type=submit].hd-dissolve { background:var(--danger); color:white; margin:0; padding:0 12px; }
+.hd-project-actions { display:flex; align-items:center; flex-wrap:wrap; }
+.hd-list .hd-project-actions button + button { margin-left:auto; font-size:13px; }
+.hd-drawer .hd-list-tools .hd-views button { padding-inline:6px; }

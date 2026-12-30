@@ -4,7 +4,7 @@
 use herdr_core::{
     probe, test_connection, DeviceSecret, Profile, RenameRequest, Sessions, TerminalEvents,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     env, fs,
     sync::{Arc, Mutex},
@@ -115,6 +115,29 @@ async fn check_names(first: &Sessions, second: &Sessions) {
     assert_eq!(cleared["binding"], a["binding"]);
 }
 
+async fn check_projects(first: &Sessions, second: &Sessions) {
+    async fn call(client: &Sessions, request: Value) -> Value {
+        serde_json::from_str(&client.projects(1, request).await.unwrap()).unwrap()
+    }
+    let id = "0123456789abcdef0123456789abcdef";
+    assert!(first.projects(2, json!({"op":"read"})).await.is_err());
+    assert_eq!(call(second, json!({"op":"read"})).await["revision"], 0);
+    let create = json!({"op":"save","revision":0,"groups":[{"id":id,"name":"协作","members":[]}]});
+    let (a, b) = tokio::join!(call(first, create.clone()), call(second, create));
+    assert_ne!(a["conflict"], b["conflict"]);
+    assert_eq!(a["revision"], 1);
+    assert_eq!(b["groups"], a["groups"]);
+    let track = json!({"op":"track","id":id});
+    let original = call(second, track.clone()).await;
+    assert_eq!(original["text"], "# 协作\n");
+    let edit =
+        |text: &str| json!({"op":"saveTrack","id":id,"revision":original["revision"],"text":text});
+    let (a, b) = tokio::join!(call(first, edit("甲")), call(second, edit("乙")));
+    assert_ne!(a["conflict"], b["conflict"]);
+    assert_eq!(a["text"], b["text"]);
+    assert_eq!(call(first, track).await["revision"], b["revision"]);
+}
+
 #[tokio::test]
 #[ignore = "requires tools/ci/openssh.py with pinned Herdr and temporary OpenSSH"]
 async fn openssh_herdr() {
@@ -204,6 +227,8 @@ async fn openssh_herdr() {
     }
     println!("PASS both clients share the native pane and terminal");
 
+    check_projects(&first, &second).await;
+    println!("PASS two SSH clients share project membership and detect concurrent track edits");
     check_names(&first, &second).await;
     assert_eq!(panel(&second, &id).await["focused"], true);
     println!("PASS two devices rename, check history, reject stale edits and clear without switching focus");

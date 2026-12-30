@@ -176,6 +176,9 @@ module.exports = function install({system,blocked,blank}) {
         (!p || p.terminal_id!==terminalId || (p.binding!==binding && !(cmd==='herdr_read'&&binding===null))))
       fail(cmd+' used the wrong target')
     switch (cmd) {
+      case 'herdr_projects':
+        if(Object.keys(a).length!==2||!a.request)fail('unexpected projects request')
+        return window.mockProjects(a.request).catch(e=>fail(e.message))
       case 'herdr_quota': {
         if (!['cache','auto','refresh'].includes(a.mode) || Object.keys(a).length!==2)
           fail('unexpected quota request')
@@ -258,7 +261,7 @@ module.exports = function install({system,blocked,blank}) {
         state.failUpload=''
         throw new Error('模拟上传失败')
       }
-      const result=handle(cmd,args)
+      const result=cmd==='herdr_projects'?await handle(cmd,args):handle(cmd,args)
       // Hold the acknowledgement, not the effect. A later disconnect must not cause a replay.
       if (state.hold===cmd) {
         state.hold=''
