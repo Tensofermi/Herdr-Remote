@@ -477,6 +477,80 @@ async function readingPosition(page) {
   assert(await feed.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<2),'a pane left at the tail must follow new replies')
 }
 
+async function scrollAfterSend(page) {
+  const feed=page.locator('.hd-feed')
+  const latest=button(page,'回到最新')
+  const toggle=page.getByLabel('发送后自动滚到底部',{exact:true})
+  const click=name=>button(page,name).click()
+  const atBottom=()=>page.waitForFunction(()=>{
+    const el=document.querySelector('.hd-feed')
+    return el.scrollHeight>2*el.clientHeight && el.scrollHeight-el.clientHeight-el.scrollTop<2
+  })
+  async function readEarlier() {
+    await feed.evaluate(el=>{el.scrollTop-=500})
+    await latest.waitFor()
+    return feed.evaluate(el=>el.scrollTop)
+  }
+  async function send(text,fromTail=false) {
+    // The synthetic IPC bridge only acknowledges the send. Make the new
+    // record available before the timeline issues its post-send read.
+    await hold(page,'herdr_send')
+    await draft(page).fill(text)
+    if(fromTail){
+      await feed.evaluate(el=>{el.scrollTop=el.scrollHeight})
+      await atBottom()
+      await latest.waitFor({state:'hidden'})
+    }
+    await draft(page).press('Enter')
+    await held(page)
+    await page.evaluate(text=>{
+      const id=(1000+codexTurns.length).toString(16).padStart(64,'0')
+      codexTurns.push({id,role:'user',text})
+    },text)
+    await release(page)
+  }
+
+  await connect(page)
+  await click('设置')
+  assert(await toggle.isChecked(),'sending follows the latest reply by default')
+  await toggle.uncheck()
+  await click('关闭设置')
+  await page.reload()
+  await connect(page)
+  await atBottom()
+  await click('设置')
+  assert(!await toggle.isChecked(),'the local preference survives reload')
+  await click('关闭设置')
+
+  const top=await readEarlier()
+  await send('继续阅读旧消息')
+  await page.locator('.hd-latest.has-new').waitFor()
+  assert.equal(await feed.evaluate(el=>el.scrollTop),top,'Enter must preserve the reading position when disabled')
+  await latest.click()
+  await feed.getByText('继续阅读旧消息',{exact:true}).waitFor()
+  await atBottom()
+
+  const tail=await feed.evaluate(el=>el.scrollTop)
+  await send('停在原来的页尾',true)
+  await page.locator('.hd-latest.has-new').waitFor()
+  assert.equal(await feed.evaluate(el=>el.scrollTop),tail,'sending at the tail must also respect the disabled preference')
+  await latest.click()
+  await feed.getByText('停在原来的页尾',{exact:true}).waitFor()
+  await atBottom()
+
+  await readEarlier()
+  await click('设置')
+  await toggle.check()
+  await click('关闭设置')
+  await latest.waitFor()
+  await send('返回最新消息')
+  await feed.getByText('返回最新消息',{exact:true}).waitFor()
+  await atBottom()
+  await latest.waitFor({state:'hidden'})
+  assert.deepEqual((await calls(page,'herdr_send')).map(c=>[c.text,c.enter]),
+    [['继续阅读旧消息',true],['停在原来的页尾',true],['返回最新消息',true]])
+}
+
 async function routing(page) {
   await connect(page)
   // Chat hides the terminal, but xterm must still answer device status queries.
@@ -1725,8 +1799,8 @@ async function main() {
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],
       ['reconnect',reconnect],['names',names],['session-order',sessionOrder],['session-projects',sessionProjects],
       ['project-upgrade',projectUpgrade],['sidebar-size',sidebarSize],
-      ['reading-width',readingWidth],['reading-position',readingPosition],['appearance',appearance],
-      ['app-updates',appUpdates],['quota',accountQuota],['quota-timer',quotaTimer],
+      ['reading-width',readingWidth],['reading-position',readingPosition],['scroll-after-send',scrollAfterSend],
+      ['appearance',appearance],['app-updates',appUpdates],['quota',accountQuota],['quota-timer',quotaTimer],
     ]
     const failed=[]
     for (const [name,test] of cases) {

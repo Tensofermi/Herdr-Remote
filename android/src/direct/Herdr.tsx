@@ -23,7 +23,7 @@ import { useAppUpdates } from '../../../ui/direct/AppUpdates';
 import { version } from '../../package.json';
 import '@xterm/xterm/css/xterm.css';
 import './herdr.css';
-import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../../ui/direct/Conversations';
+import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, useScrollAfterSend, type Pane } from '../../../ui/direct/Conversations';
 import './chat.css';
 import '../../../ui/direct/outline.css';
 
@@ -66,6 +66,7 @@ export default function Herdr() {
   const reading = useFontSize('read', 17);
   const sidebar = useFontSize('sidebar', 16);
   const appearance = useAppearance();
+  const scroll=useScrollAfterSend();
   const updates = useAppUpdates(version,'android');
   const [outlineFor,setOutlineFor] = useState('');
   const [note, setNote] = useState('');
@@ -369,7 +370,8 @@ export default function Herdr() {
         const data=await content();guard();
         await invoke('herdr_send',{...target(gen,pane!),text:data,enter});
         if(current()){
-          setPosted(n=>n+1);setExtra(false);
+          if(enter)setPosted(n=>n+1);else setRefresh(n=>n+1);
+          setExtra(false);
           if(!enter)notify('已粘贴，尚未回车');
           if(enter&&(commandLine||text.trim()==='/exit')){
             window.setTimeout(()=>{if(agents.isCurrent())void agents.refresh(true);},800);
@@ -434,7 +436,7 @@ export default function Herdr() {
             <button aria-label="打开对话目录" aria-expanded={showOutline} disabled={blocked||!pane||agents.waiting} onClick={openOutline}><ListOrdered size={21}/></button>
           </div>
         </nav>}
-      {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} refresh={refresh}
+      {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
         openTerminal={openTerminal} paused={direct||agents.drawer||settings||!!sending||showOutline} previewing={agents.previewing}
         outline={showOutline} closeOutline={()=>setOutlineFor('')} font={reading}/> :
         !terminal&&<div className="hd-empty"><p>{agents.error||'正在获取会话…'}</p><button onClick={openList}>查看会话列表</button></div>}
@@ -539,6 +541,7 @@ export default function Herdr() {
         </div>}
         <Appearance {...appearance}/>
         <FontControl {...reading}/>
+        {scroll.control}
         <FontControl {...sidebar}/>
         <div className="hd-setting hd-row">终端字号<div className="hd-row hd-push">
           {[-1, 0, 1].map(i => i ? <button aria-label={i < 0 ? '缩小' : '放大'} key={i} disabled={font + i < 9 || font + i > 22} onClick={() => {

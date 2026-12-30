@@ -401,8 +401,22 @@ const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:
   </article>;
 });
 
-export function Timeline({gen,pane,bookmarks,refresh,paused,posted,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
-  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;openTerminal:()=>void;
+export function useScrollAfterSend(){
+  const key='herdr.scrollAfterSend';
+  const label='发送后自动滚到底部';
+  const [enabled,setEnabled]=useState(()=>localStorage.getItem(key)!=='0');
+  const control=<label className="hd-setting hd-row">
+    {label}
+    <input type="checkbox" aria-label={label} checked={enabled} onChange={e=>{
+      setEnabled(e.currentTarget.checked);
+      localStorage.setItem(key,e.currentTarget.checked?'1':'0');
+    }}/>
+  </label>;
+  return {enabled,control};
+}
+
+export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSend,openTerminal,outline,closeOutline,font,readingWidth,media,previewing}:{
+  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
   media?:Media;readingWidth?:string;
 }) {
@@ -716,10 +730,16 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,openTerminal,
       setLoading(false);setError('');clearTimeout(timer.current);
       return;
     }
-    const sent=posted!==lastPost.current;
+    const sent=posted>lastPost.current;
     lastPost.current=posted;
+    const keep=sent&&pane.agent&&!scrollAfterSend;
     if(sent)burstUntil.current=performance.now()+12_000;
-    void controls.current.request(sent?'latest':'refresh');
+    // A scrollable conversation can be at the tail when the send completes.
+    // Pause following there too, so later polling and resizes preserve the
+    // reading position until the user returns to the latest message.
+    const node=el.current;
+    if(keep&&shown.current&&node&&node.scrollHeight>node.clientHeight)follow(false);
+    void controls.current.request(sent&&!keep?'latest':'refresh');
   },[refresh,posted,gen,pane.agent,frozen]);
   useEffect(()=>{controls.current.plan(true);},[paused,working]);
 

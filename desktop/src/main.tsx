@@ -8,7 +8,7 @@ import { ArrowLeft, Asterisk, Check, CircleHelp, CodeXml, Command, ListOrdered, 
   RefreshCw, Settings2, Sparkles, SquareTerminal, UploadCloud, X } from 'lucide-react';
 import { Connection, idle, size } from '../../ui/direct/connection';
 import { serverLabel } from '../../ui/direct/profiles';
-import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, type Pane } from '../../ui/direct/Conversations';
+import { Sidebar, Timeline, identity, label, name, status, StatusDot, target, usable, shellReady, useAgents, useScrollAfterSend, type Pane } from '../../ui/direct/Conversations';
 import { useLaunchRecovery } from '../../ui/direct/SessionManager';
 import { FontControl, useFontSize } from '../../ui/direct/FontSize';
 import { ReadingWidth, useReadingWidth } from './ReadingWidth';
@@ -46,6 +46,7 @@ function App(){
   const [drag,dragging]=useState(false);
   const [termSize,font]=useState(()=>localStorage.getItem('herdr.size')?size():15);
   const appearance=useAppearance();
+  const scroll=useScrollAfterSend();
   const updates=useAppUpdates(version,'desktop');
   const node=useRef<HTMLDivElement>(null);
   const ssh=useRef<Connection>();
@@ -242,7 +243,8 @@ function App(){
       if(!ssh.current?.isCurrent(gen))return;
       save(all=>{const next={...all};if(next[id]===draft)delete next[id];return next});
       if(current.current===id){
-        sent(n=>n+1);index('');
+        if(enter)sent(n=>n+1);else bump(n=>n+1);
+        index('');
         if(!enter)tell('已粘贴到助手输入框，尚未回车');
         if(shell||text.trim()==='/exit')window.setTimeout(()=>{if(agents.isCurrent())void agents.refresh(true)},800);
       }
@@ -277,7 +279,7 @@ function App(){
       </header>}
       <div className="hd-term" ref={node} hidden={!isRaw}/>
       {online&&(!isRaw||direct)&&(pane?<PreviewContext.Provider value={gen}>
-        <Timeline key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} refresh={refresh}
+        <Timeline key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
           paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} previewing={agents.previewing}
           outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure} media={Media}/>
         {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}
@@ -293,6 +295,7 @@ function App(){
         </>:<>
           <FontControl {...reading}/>
           <ReadingWidth {...width}/>
+          {scroll.control}
           <FontControl {...sidebar}/>
           <div className="hd-setting">终端字号<div className="hd-row">
             {[-1,0,1].map(i=><button key={i} aria-label={i?i>0?'放大终端':'缩小终端':'恢复终端字号'} disabled={termSize+i<9||termSize+i>22}

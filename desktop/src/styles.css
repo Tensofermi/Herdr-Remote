@@ -187,6 +187,8 @@ small { display:block; font-size:12px; color:var(--muted); font-weight:400 }
 .desktop .hd-index .hd-index-list button { font-size:14px; border-radius:10px; min-height:42px; padding-block:11px }
 .desktop .hd-index .hd-index-list button[aria-current],.desktop .hd-index-prompt mark { color:var(--accent-text); background:var(--accent-soft) }
 .hd-setting { justify-content:space-between; min-height:53px; border-bottom:1px solid var(--line) }
+label.hd-setting,.hd-setting input[type=checkbox] { cursor:pointer }
+.hd-setting input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent-fill) }
 .desktop .hd-index .hd-size-control { font-size:14px; border-color:var(--line) }
 @media (max-width:1090px) {
   .hd-index-overlay { position:absolute; grid-area:auto; inset:72px 0 0; height:auto; background:#10161920; justify-content:flex-end }

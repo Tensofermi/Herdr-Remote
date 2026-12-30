@@ -5,7 +5,7 @@ import { AttachmentView, type Draft } from './Media';
 
 type Props={pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
 function fitDraft(el:HTMLTextAreaElement){
-  el.style.height='0px';
+  el.style.height='40px'; // Keep the minimum height while measuring, so the feed cannot jump.
   el.style.height=Math.min(160,Math.max(40,el.scrollHeight))+'px';
 }
 export function Composer({pane,draft,busy,update,attach,send}:Props){

@@ -334,6 +334,7 @@ function bridge({photoPath,model,panes,harnesses}) {
           if(p.agent&&p.agent_status==='blocked'){
             throw new Error('该面板正在等待确认，请先查看原始终端')
           }
+          if(state.echoSend&&args.enter)history.get(paneId).push({role:'user',text:args.text})
           state.sends.push({...target,text:args.text,enter:args.enter});return
         }
         case 'herdr_key':
@@ -1528,6 +1529,66 @@ async function appearance({page,drawer,role,tap,select,view,ok}) {
   }
 }
 
+async function scrollAfterSend({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,waitEmpty,shot,ok}) {
+  const key='herdr.scrollAfterSend'
+  const saved=await page.evaluate(key=>{
+    const previous=localStorage.getItem(key)
+    localStorage.removeItem(key)
+    return previous
+  },key)
+  const toggle=page.getByLabel('发送后自动滚到底部',{exact:true})
+  const latest=role('回到最新')
+  const send=async text=>{
+    await input.fill(text)
+    await tap('发送并回车')
+    await waitEmpty()
+  }
+  try {
+    await page.reload({waitUntil:'domcontentloaded'})
+    assert(await toggle.isChecked(),'existing users follow their sent messages by default')
+    await toggle.tap()
+    await page.reload({waitUntil:'domcontentloaded'})
+    assert(!await toggle.isChecked(),'the disabled preference must survive a reload')
+    await page.evaluate(()=>{window.testState.echoSend=true})
+    await tap('连接默认会话')
+    await drawer.waitFor()
+    await select(agy2)
+    await awaitBottom()
+    await swipeHistory(page,cdp,feed)
+    await latest.waitFor()
+    const before=await anchor(feed)
+    await send('继续阅读原文')
+    // Wait for a real change at the tail before checking the visible turn.
+    await latest.getByText('有新进展').waitFor()
+    await assertAnchor(feed,before)
+    await shot('send-preserve-reading')
+    await latest.tap()
+    await feed.getByText('继续阅读原文',{exact:true}).waitFor()
+    await awaitBottom()
+
+    await swipeHistory(page,cdp,feed)
+    await latest.waitFor()
+    const next=await anchor(feed)
+    await tap('连接设置')
+    await toggle.tap()
+    assert(await toggle.isChecked())
+    await tap('返回终端')
+    await assertAnchor(feed,next)
+    await send('跟随最新消息')
+    await feed.getByText('跟随最新消息',{exact:true}).waitFor()
+    await awaitBottom()
+    await latest.waitFor({state:'hidden'})
+    const state=await read()
+    assert.deepEqual(state.sends.map(s=>[s.paneId,s.text,s.enter]),[
+      [agy2.pane_id,'继续阅读原文',true],[agy2.pane_id,'跟随最新消息',true],
+    ])
+    assert.equal(state.writes.length+state.focus.length,0)
+    ok('touch reading position survives sending when disabled, manual latest and re-enabled auto-scroll work')
+  } finally {
+    await page.evaluate(([key,value])=>value===null?localStorage.removeItem(key):localStorage.setItem(key,value),[key,saved])
+  }
+}
+
 async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok}) {
   await page.reload({waitUntil:'domcontentloaded'})
   const panel=page.getByRole('dialog',{name:'对话目录',exact:true})
@@ -2147,6 +2208,8 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     await races({page,drawer,feed,role,tap,show,read,ok,select,input})
     await shells({page,drawer,feed,role,tap,show,select,input,read,shot,view,ok})
     await testReading({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,shot,view,ok})
+    assert.deepEqual((await read()).errors,[])
+    await scrollAfterSend({page,drawer,feed,input,cdp,role,tap,select,read,awaitBottom,waitEmpty,shot,ok})
     assert.deepEqual((await read()).errors,[])
     await sidebarTouchOrder({page,drawer,cdp,tap,read,ok})
     assert.deepEqual((await read()).errors,[])
