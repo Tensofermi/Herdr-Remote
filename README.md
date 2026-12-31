@@ -10,7 +10,7 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 | macOS 13.3+ · Apple 芯片和 Intel | 0.7.8 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
 | Android ARM64 · Herdr Remote | 0.7.8 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
-[从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
+[空白服务器与新用户配置](docs/server-setup.md) · [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
 ## 应用内更新
 
@@ -20,7 +20,9 @@ Android 首次可能需要允许此来源安装应用，返回后点「继续安
 
 ## 第一次连接
 
-1. **先验证服务器。** 用已有的 SSH 登录方式进入目标 Linux 账号，运行 `herdr`，确认可以进入默认会话。应用需要 SSH 允许 PTY 和命令执行。对话、历史和会话管理还依赖 Python 3、Bash、可读的 `/proc` 和相应的助手环境。只操作 Herdr 终端时无需安装全部助手。详见[环境与验证清单](docs/verification.md)。
+**新服务器或新账号**请先按[服务器配置指南](docs/server-setup.md)安装 Herdr、授权设备，再按需配置助手。手机和电脑首次连接时不会自动安装这些程序。
+
+1. **先验证服务器。** 已按配置指南安装 Herdr 的新账号可以直接进行第 2 步。已有 SSH 登录方式时，进入目标 Linux 账号，运行 `herdr` 或 `~/.local/bin/herdr`，确认可以进入默认会话。应用需要 SSH 允许 PTY 和命令执行。对话、历史和会话管理还依赖 Python 3、Bash、可读的 `/proc` 和相应的助手环境。只操作 Herdr 终端时无需安装全部助手。详见[环境与验证清单](docs/verification.md)。
 2. **保存服务器。** 填写 IP 或域名、SSH 端口（默认 22）和用户名，点「保存服务器」。Herdr 路径留空时先找 `$HOME/.local/bin/herdr`，再查非交互式 SSH 环境的 `PATH`。也可在「Herdr 安装路径」指定可执行文件，如 `/opt/tools/bin/herdr`。升级后若没有服务器配置，请手动添加，已有设备密钥可以继续使用。
 3. **核对主机。** 点「获取主机指纹」。通过服务器管理控制台或管理员独立取得 SSH 主机公钥的 SHA-256 指纹，逐字比对后点「已核对，信任此主机」。例如使用系统默认的 Ed25519 主机公钥时，在控制台运行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256`。其他算法或自定义配置应核对相应的公钥文件。
 4. **授权设备。** Android 点「生成手机密钥」。Windows 和 Mac 可用已获授权的本机 SSH 密钥，或点「生成设备密钥」。新增设备时点「复制公钥」，按下方[公钥授权步骤](#设备与登录权限)添加到目标账号。**设备公钥指纹**用来辨认这台手机或电脑，和第 3 步的**服务器主机指纹**用途不同。
