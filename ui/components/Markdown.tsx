@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, memo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Check, Copy } from 'lucide-react';
@@ -8,11 +8,14 @@ import { normalizeMath } from '../lib/math';
 import { MD_REHYPE, MD_REMARK, mdUrlTransform } from '../lib/mdconfig';
 import { copyText, showNotice } from '../lib/clipboard';
 
+export const OutputLink=createContext<((href:string)=>boolean)|null>(null);
+
 // Keep the SSH WebView on its trusted origin. Only the system browser or
 // mail app may follow external links. File and editor links are copied.
 function SafeLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const preview=useContext(OutputLink);
   async function follow() {
-    if (!href) return;
+    if (!href||preview?.(href)) return;
     if (/^(https?:|mailto:)/i.test(href)) {
       try { await openUrl(href); } catch { showNotice('无法打开链接'); }
       return;

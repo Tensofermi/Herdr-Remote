@@ -77,6 +77,7 @@ pub fn run() {
             ipc::herdr_focus,
             ipc::herdr_history,
             ipc::herdr_upload,
+            ipc::herdr_preview_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Herdr Remote");

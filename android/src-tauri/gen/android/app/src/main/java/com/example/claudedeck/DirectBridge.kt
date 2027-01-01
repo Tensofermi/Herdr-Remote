@@ -75,7 +75,14 @@ internal class DirectBridge(private val activity: MainActivity) {
           appSettings: () => bridge().appSettings(key),
           chatBars: dark => bridge().chatBars(key, dark),
           voice: (request = '') => bridge().voice(key, request),
-          pickImages: (request = '') => bridge().pickImages(key, request)
+          pickImages: (request = '') => bridge().pickImages(key, request),
+          savePreview: (name, url) => {
+            // Keep each bridge call well below WebView message limits.
+            for (let i = 0; i < url.length; i += 65536) {
+              if (!bridge().savePart(key, name, url.slice(i, i + 65536), i === 0, i + 65536 >= url.length)) return false;
+            }
+            return true;
+          }
         }) });
         Object.defineProperty(window, '__herdrDirectPart', { value: (part, first, last, request) => {
           if (first) { chunks.length = 0; chunkRequest = request; }
@@ -194,6 +201,76 @@ internal class DirectBridge(private val activity: MainActivity) {
     val code = "(() => { if (self !== top || !($local) || !window.HerdrDirect) return false; $js; return true })()"
     try { web.evaluateJavascript(code) { complete?.invoke(it == "true") } }
     catch (_: Exception) { complete?.invoke(false) }
+  }
+
+  // The system picker supplies the destination. No filesystem path comes
+  // from the report, the SSH server or the WebView.
+  private val exportParts = StringBuilder()
+  private var exporting: String? = null
+
+  private fun saveToast(message: String) {
+    android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_SHORT).show()
+  }
+
+  private val savePicker = activity.activityResultRegistry.register("export-$resultScope", activity,
+    ActivityResultContracts.StartActivityForResult()) { result ->
+    val body = exporting ?: return@register
+    exporting = null
+    val uri = result.data?.data
+    if (result.resultCode == Activity.RESULT_OK && uri != null && uri.scheme == "content") {
+      activity.lifecycleScope.launch {
+        try {
+          withContext(Dispatchers.IO) {
+            val data = android.util.Base64.decode(body, android.util.Base64.NO_WRAP)
+            val dest = activity.contentResolver.openOutputStream(uri, "wt") ?: error("save")
+            dest.use { it.write(data) }
+          }
+          saveToast("文件已保存")
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { saveToast("保存失败，请检查目标位置和剩余空间") }
+      }
+    }
+  }
+
+  @JavascriptInterface
+  fun savePart(auth: String?, name: String?, part: String?, first: Boolean, last: Boolean): Boolean {
+    if (auth != token || name == null || part == null || part.length > 65536) return false
+    if (first) exportParts.setLength(0)
+    if (exportParts.length + part.length > 11200000) return false
+    exportParts.append(part)
+    if (!last) return true
+    val url = exportParts.toString()
+    exportParts.setLength(0)
+    val mime = url.substringBefore(';').removePrefix("data:")
+    val ext = when (mime) {
+      "image/jpeg" -> "jpg"
+      "image/gif" -> "gif"
+      "image/webp" -> "webp"
+      "image/png" -> "png"
+      "text/html" -> "html"
+      else -> return false
+    }
+    if (!url.startsWith("data:$mime;base64,")) return false
+    val label = name.substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_- " }.take(80)
+    activity.runOnUiThread {
+      if (view == null || activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+      if (exporting != null) {
+        saveToast("请先完成上一次保存")
+        return@runOnUiThread
+      }
+      exporting = url.substringAfter(',')
+      try {
+        savePicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+          addCategory(Intent.CATEGORY_OPENABLE)
+          type = mime
+          putExtra(Intent.EXTRA_TITLE, "Herdr-$label.$ext")
+        })
+      } catch (_: Exception) {
+        exporting = null
+        saveToast("无法打开文件保存位置")
+      }
+    }
+    return true
   }
 
   private fun voiceResult(text: String, error: String, request: String) {

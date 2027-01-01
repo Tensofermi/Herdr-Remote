@@ -47,7 +47,7 @@ class FileTests(unittest.TestCase):
     def test_transfer_errors_are_structured_and_do_not_disclose_paths(self):
         name = "PRIVATE-USER-CREDENTIAL"
         missing = str(self.home / files.UPLOADS / ("ABCDEFGHIJKL-" + name + ".jpg"))
-        for req, code in ((dict(op="preview", path=missing), "attachment_missing"),
+        for req, code in ((dict(op="preview", path=missing, pane="p1", terminal="t1"), "attachment_missing"),
                           (dict(op="upload", name="../" + name, size=1), "attachment_invalid"),
                           (dict(op="preview"), "attachment_failed")):
             result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT)],
@@ -103,15 +103,36 @@ class FileTests(unittest.TestCase):
     def test_images_only_in_device_upload_dirs(self):
         for name, data in (("a.png", PNG), ("b.jpeg", JPEG), ("c.gif", GIF), ("d.webp", WEBP)):
             path = self.upload(name, data)
-            self.assertEqual(files.preview(str(path)), data)
+            self.assertEqual(files.preview(str(path), "p1", "t1"), data)
         legacy = self.home / files.OLD_IMAGES
         legacy.mkdir(mode=0o700)
         path = legacy / "phone-aB0123456789.jpg"
         path.write_bytes(JPEG)
-        self.assertEqual(files.preview(str(path)), JPEG)
+        self.assertEqual(files.preview(str(path), "p1", "t1"), JPEG)
         for name, data in (("a.png", JPEG), ("b.png", b"private"), ("c.svg", PNG)):
             with self.assertRaises(ValueError):
-                files.preview(str(self.upload(name, data)))
+                files.preview(str(self.upload(name, data)), "p1", "t1")
+
+    def test_html_preserves_bytes_and_checks_project_type_and_size(self):
+        path = self.project / "图表 1.HTML"
+        good = "<details><summary>展开</summary>明细</details>".encode()
+        with mock.patch.object(files, "project_roots", return_value={str(self.project)}) as roots:
+            path.write_bytes(good)
+            req = dict(op="preview", path=str(path), pane="p1", terminal="t1")
+            self.assertEqual(files.transfer(io.BytesIO(json.dumps(req).encode() + b"\n")), good)
+            roots.assert_called_once_with("p1", "t1")
+            for bad in (b"<html>\xff", b"no markup", b"<p>\0", PNG, good * (files.MAX_HTML // len(good) + 1)):
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    files.preview(str(path), "p1", "t1")
+            path.write_bytes(good)
+            link = self.project / "link.htm"
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                files.preview(str(link), "p1", "t1")
+            roots.return_value = set()
+            with self.assertRaises(ValueError):
+                files.preview(str(path), "p1", "t1")
 
     def test_project_check_uses_local_daemon_only(self):
         path = self.project / "图.png"
@@ -129,12 +150,12 @@ class FileTests(unittest.TestCase):
                 with conn:
                     requests.append(json.loads(conn.recv(1024)))
                     data = {"id": "preview", "result": {"snapshot": {
-                        "panes": [{"foreground_cwd": str(self.project)}]}}}
+                        "panes": [{"foreground_cwd": str(self.project), "pane_id": "p1", "terminal_id": "t1"}]}}}
                     conn.sendall(json.dumps(data).encode() + b"\n")
 
             worker = threading.Thread(target=reply)
             worker.start()
-            self.assertEqual(files.preview(str(path)), PNG)
+            self.assertEqual(files.preview(str(path), "p1", "t1"), PNG)
             worker.join(timeout=5)
             self.assertEqual([r["method"] for r in requests], ["session.snapshot"])
 
@@ -144,10 +165,10 @@ class FileTests(unittest.TestCase):
                              "Codex2/a.png", "Codex//a.png", "Pictures/a.png", "Codex/.key.png",
                              ".herdr-uploads/other.png", ".claudedeck-images/other.jpg"):
                 with self.assertRaises(ValueError):
-                    files.image_parts(str(self.home) + "/" + relative)
+                    files.image_parts(str(self.home) + "/" + relative, "p1", "t1")
             for path in ("/etc/passwd", "http://example.org/a.png", "file:///tmp/foo.png"):
                 with self.assertRaises(ValueError):
-                    files.image_parts(path)
+                    files.image_parts(path, "p1", "t1")
 
     def test_no_symlinks_hardlinks_special_or_oversized_files(self):
         image = self.project / "a.png"
@@ -164,10 +185,10 @@ class FileTests(unittest.TestCase):
         with mock.patch.object(files, "project_roots", return_value={str(self.project)}):
             for path in (link, nested / "a.png", fifo, huge):
                 with self.assertRaises((ValueError, OSError)):
-                    files.preview(str(path))
+                    files.preview(str(path), "p1", "t1")
             os.link(image, self.project / "hard.png")
             with self.assertRaises(ValueError):
-                files.preview(str(image))
+                files.preview(str(image), "p1", "t1")
         with mock.patch.object(files.os, "geteuid", return_value=os.geteuid() + 1):
             with self.assertRaises(ValueError):
                 self.upload("owner.png", PNG)

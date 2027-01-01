@@ -137,7 +137,7 @@ wire! {
         #[serde(rename = "sessionId")]
         session_id: Option<String>,
         #[serde(rename = "updatedAt")]
-        updated_at: Option<u64>, // Log mtime in Unix milliseconds, display only.
+        updated_at: Option<u64>, // Latest public message in Unix milliseconds, display only.
         #[serde(rename = "sharedName")]
         shared_name: Option<String>,
         #[serde(rename = "nameRevision")]

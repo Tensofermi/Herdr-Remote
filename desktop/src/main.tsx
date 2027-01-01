@@ -1,3 +1,4 @@
+import { useQuote } from '../../ui/direct/Quote';
 import { Diagnostics } from '../../ui/direct/Diagnostics';
 import { QuotaButton, useQuota } from '../../ui/direct/Quota';
 import { QuotaDialog } from '../../ui/direct/QuotaDialog';
@@ -18,7 +19,7 @@ import { useAppUpdates } from '../../ui/direct/AppUpdates';
 import { version } from '../package.json';
 import { Access, Brand, systemKey, type Source } from './Access';
 import { Composer } from './Composer';
-import { appendFiles, Media, prepare, PreviewContext, type Draft } from './Media';
+import { appendFiles, prepare, type Draft } from './Media';
 import '@xterm/xterm/css/xterm.css';
 import '../../ui/direct/outline.css';
 import './styles.css';
@@ -40,7 +41,6 @@ function App(){
   const [drafts,save]=useState<Record<string,Draft>>({});
   const [dialog,setDialog]=useState<Dialog>(null);
   const [outline,index]=useState('');
-  const [raw,setRaw]=useState('');
   const [refresh,bump]=useState(0);
   const [posted,sent]=useState(0);
   const [drag,dragging]=useState(false);
@@ -64,11 +64,12 @@ function App(){
   const pane=agents.current;
   const id=pane&&!agents.waiting?identity(pane):'';
   const direct=agents.direct;
-  const isRaw=direct||!!id&&raw===id&&online;
   const current=useRef(id);current.current=id;
-  const visible=!!id&&outline===id&&!isRaw;
-  const blocked=!!busy||!online;
+  const visible=!!id&&outline===id&&!direct;
+  const blocked=!!busy||!online||agents.locatingNow;
   const draft=drafts[agents.viewKey]||blank;
+  const field=useRef<HTMLTextAreaElement>(null);
+  const quote=useQuote(field,gen+'/'+id,draft.text,text=>update({...draft,text}));
   const tell=useCallback((s:string)=>{
     clearTimeout(timer.current);show(s);
     timer.current=window.setTimeout(()=>show(''),5200);
@@ -76,7 +77,7 @@ function App(){
   useEffect(()=>{
     const c=new Connection(node.current!,next=>{
       if(next.state!=='online'){
-        lock.current=undefined;setBusy('');setRaw('');setDialog(null);index('');dragging(false);
+        lock.current=undefined;setBusy('');setDialog(null);index('');dragging(false);
       }
       setLink(next);
     },tell,{base,credentials:()=>({source:source.current})});
@@ -89,69 +90,40 @@ function App(){
     if(!ssh.current)return;
     ssh.current.term.options.fontSize=termSize;
     ssh.current.resize();
-  },[isRaw,termSize,gen]);
-  // Raw mode shares Herdr's global PTY. A matching chat selection alone
-  // cannot establish which terminal will handle the next keystroke.
+  },[direct,termSize,gen]);
   useEffect(()=>{
     const c=ssh.current;
     if(!c)return;
-    const screen=c.term;
-    // Keep automatic terminal protocol replies alive even while chat is visible.
-    const container=node.current!;
-    let epoch=0,active=false,checking=false;
-    const pause=()=>{
-      ++epoch;active=false;checking=false;
-      container.inert=true;screen.blur();
-    };
-    if(!isRaw||(!direct&&!pane)||dialog){pause();return}
+    if(direct)show('');
+    const screen=c.term,container=node.current!;
+    const pause=()=>{container.inert=true;screen.blur()};
     const resume=()=>{
-      if(document.hidden||!active||!c.isCurrent(gen))return;
+      if(document.hidden||!direct||dialog||!c.isCurrent(gen)){pause();return}
       container.inert=false;
-      if(!document.querySelector('.hs-sheet,.hd-edit') && !document.activeElement?.matches('input,textarea,select'))screen.focus();
+      if(!document.querySelector('.hs-sheet,.hd-edit')&&!document.activeElement?.matches('input,textarea,select'))screen.focus();
     };
-    const check=async()=>{
-      if(!active||checking||document.hidden)return;
-      const ticket=epoch;
-      checking=true;
-      try{
-        // The sidebar selects Herdr's shared screen, not an inferred pane.
-        // Only pane-bound raw mode needs a focus RPC.
-        if(!direct)await invoke('herdr_check',{...target(gen,pane!),focused:true});
-        if(ticket===epoch&&container.inert)resume();
-      }catch{
-        if(ticket===epoch&&active&&c.isCurrent(gen)){
-          pause();setRaw('');tell('服务器焦点已变化或无法确认，已退出原始终端');void agents.refresh(true);
-        }
-      }finally{if(ticket===epoch)checking=false}
-    };
-    const refocus=()=>{pause();active=true;void check()};
-    const onVisibility=()=>{if(document.hidden)pause();else refocus()};
-    refocus();
-    const t=direct?0:window.setInterval(check,2000);
-    window.addEventListener('focus',refocus);
+    resume();
+    window.addEventListener('focus',resume);
     window.addEventListener('blur',pause);
-    document.addEventListener('visibilitychange',onVisibility);
+    document.addEventListener('visibilitychange',resume);
     return ()=>{
-      active=false;clearInterval(t);window.removeEventListener('focus',refocus);
-      window.removeEventListener('blur',pause);document.removeEventListener('visibilitychange',onVisibility);
+      window.removeEventListener('focus',resume);
+      window.removeEventListener('blur',pause);
+      document.removeEventListener('visibilitychange',resume);
       if(c.term===screen)pause();
     };
-  },[gen,id,isRaw,direct,dialog,tell]);
-  useEffect(()=>{
-    if(raw&&raw!==id){setRaw('');tell('原始终端的目标已变化，已返回对话')}
-    if(outline&&outline!==id)index('');
-  },[id,outline,raw,tell]);
+  },[gen,direct,dialog]);
+  useEffect(()=>{if(outline&&outline!==id)index('')},[id,outline]);
   useEffect(()=>{
     function shortcuts(e:KeyboardEvent){
-      if(!online||e.isComposing)return;
+      if(!online||e.isComposing||document.querySelector('.hd-session-dialog[open]'))return;
       if(e.key==='Escape'){
-        if(document.querySelector('.lightbox'))return;
         if(dialog){setDialog(null);return}
         if(!window.dispatchEvent(new Event('herdr-drawer-back',{cancelable:true})))return;
         if(agents.previewing){agents.togglePreview();return}
         index('');return;
       }
-      if(!(e.ctrlKey||e.metaKey)||isRaw||agents.previewing||dialog||document.querySelector('.hs-sheet,.hd-edit'))return;
+      if(!(e.ctrlKey||e.metaKey)||direct||agents.previewing||dialog||document.querySelector('.hs-sheet,.hd-edit'))return;
       const key=e.key.toLowerCase();
       if(key==='k'){
         e.preventDefault();
@@ -164,7 +136,7 @@ function App(){
     }
     window.addEventListener('keydown',shortcuts);
     return ()=>window.removeEventListener('keydown',shortcuts);
-  },[id,online,isRaw,visible,dialog,agents.previewing]);
+  },[id,online,direct,visible,dialog,agents.previewing]);
   function connect(kind:Source){
     if(link.state==='idle'){
       source.current=kind;localStorage.setItem('herdr.source',kind==='device'?kind:systemKey[kind]);
@@ -181,17 +153,17 @@ function App(){
   }
   function choose(p:Pane){
     if(lock.current||!agents.choose(p))return false;
-    setRaw('');index('');sent(0);setDialog(null);show('');
+    index('');sent(0);setDialog(null);show('');
     return true;
   }
   function update(d:Draft){
-    if(!id||lock.current||agents.waiting)return;
+    if(!id||blocked||lock.current||agents.waiting)return;
     save(all=>({...all,[id]:d}));
   }
   function attach(files:File[]){
     if(!files.length||lock.current)return;
     if(pane?.firstPrompt){tell('新对话请先发送一条文字消息');return}
-    if(isRaw||!usable(pane)){tell('请先打开助手对话再添加附件');return}
+    if(direct||!usable(pane)){tell('请先打开助手对话再添加附件');return}
     try{update({...draft,files:appendFiles(draft.files,files)})}catch(e){tell(String(e))}
   }
   const verify=(p:Pane,focused:boolean)=>invoke<void>('herdr_check',{...target(gen,p),focused});
@@ -210,23 +182,16 @@ function App(){
   function directTerminal(){
     if(blocked||lock.current||!ssh.current?.isCurrent(gen))return;
     if(direct){ssh.current.term.focus();return;}
-    index('');setRaw('');agents.enterDirect();
+    index('');agents.enterDirect();
   }
   function terminal(){
     if(direct){ssh.current?.term.blur();agents.leaveDirect();return}
-    if(isRaw){setRaw('');bump(n=>n+1);void agents.refresh();return}
-    if(!pane){directTerminal();return}
-    if(pane.firstPrompt){tell('请先发送新对话的第一条消息');return}
-    if(agents.waiting){index('');agents.togglePreview();return}
-    void operate('正在确认终端…',async(p,guard)=>{
-      if(!p.binding||(p.agent&&!usable(p)))throw Error('无法确认当前终端，请先刷新');
-      await invoke('herdr_focus',target(gen,p));guard();
-      await verify(p,true);guard();
-      index('');setRaw(id);
-    });
+    if(blocked||lock.current)return;
+    if(agents.previewing){agents.togglePreview();return}
+    index('');void agents.openTerminal();
   }
   async function send(enter:boolean){
-    if(!pane||isRaw||(!draft.text.trim()&&!draft.files.length))return;
+    if(blocked||!pane||direct||(!draft.text.trim()&&!draft.files.length))return;
     const shell=shellReady(pane);
     if(shell&&(!enter||draft.files.length||/[\r\n\t]/.test(draft.text))){
       tell('这里只能执行单行命令，多行操作请切换到终端');return;
@@ -270,26 +235,32 @@ function App(){
     {online&&<Sidebar key={gen} agents={agents} settings={()=>setDialog('settings')} select={choose} terminal={directTerminal}
       blocked={blocked} notice={tell} recovery={recovery} rail={{brand:<Brand/>,footer:toolbar,icon:iconFor}}
       onClosed={prefix=>save(d=>Object.fromEntries(Object.entries(d).filter(([k])=>!k.startsWith(prefix+'/'))))}/>}
-    <main className={'center'+(isRaw?' raw':'')} hidden={!online}
+    <main className={'center'+(direct?' raw':'')} hidden={!online}
       style={{'--reader-width':width.measure} as CSSProperties}>
       {online&&<header className="topbar">
         <div className="subject"><h2>{direct?'Herdr 终端':pane?label(pane):'默认会话'}</h2>
           {direct?<span>共享焦点 · {serverLabel()}</span>:
-            pane&&<span><StatusDot pane={pane}/>{name(pane)}　{pane.pane_id} · {isRaw?'共享焦点':status(pane)}</span>}</div>
+            pane&&<span><StatusDot pane={pane}/>{name(pane)}　{pane.pane_id} · {status(pane)}</span>}</div>
         {!direct&&<button title="刷新当前会话" aria-label="刷新" onClick={()=>{void agents.refresh();bump(n=>n+1)}}><RefreshCw size={16} className={agents.loading?'spin':''}/></button>}
-        <button className="mode" aria-label={isRaw||agents.previewing?'返回对话':'切换到终端'} title={isRaw||agents.previewing?'返回对话':agents.waiting?'查看只读终端':pane?'打开原始终端，焦点将同步至服务器':'打开 Herdr 共享终端'} disabled={blocked} onClick={terminal}>
-          {isRaw||agents.previewing?<ArrowLeft size={17}/>:<SquareTerminal size={17}/>}{isRaw||agents.previewing?'对话':agents.waiting?'只读终端':'终端'}
+        <button className="mode" aria-label={direct||agents.previewing?'返回对话':'切换到终端'} title={direct||agents.previewing?'返回对话':pane?'定位到当前会话后打开 Herdr 终端':'打开 Herdr 共享终端'} disabled={blocked} onClick={terminal}>
+          {direct||agents.previewing?<ArrowLeft size={17}/>:<SquareTerminal size={17}/>}{direct||agents.previewing?'对话':agents.locatingNow?'定位中…':'终端'}
         </button>
-        {!isRaw&&<button className="mode" title={'对话目录  '+shortcut+' + .'} aria-label="打开对话目录" aria-expanded={visible}
+        {!direct&&<button className="mode" title={'对话目录  '+shortcut+' + .'} aria-label="打开对话目录" aria-expanded={visible}
           disabled={!pane||blocked||agents.waiting} onClick={()=>index(visible?'':id)}><ListOrdered size={18}/>目录</button>}
       </header>}
-      <div className="hd-term" ref={node} hidden={!isRaw}/>
-      {online&&(!isRaw||direct)&&(pane?<PreviewContext.Provider value={gen}>
-        <Timeline key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
-          paused={isRaw||!!busy||!!dialog||visible} openTerminal={terminal} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} previewing={agents.previewing}
-          outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure} media={Media}/>
-        {!direct&&<Composer key={agents.viewKey} pane={pane} busy={busy} draft={draft} update={update} attach={attach} send={send}/>}
-      </PreviewContext.Provider>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
+      {direct&&<div className="terminal-tools" aria-label="终端操作">
+        {([['上个面板','\x02\x1b[Z'],['下个面板','\x02\t'],['放大 / 还原','\x02z'],
+          ['Esc','\x1b'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']] as const).map(([title,key])=>
+          <button key={title} onMouseDown={e=>e.preventDefault()} onClick={()=>{ssh.current?.key(key);ssh.current?.term.focus()}}>{title}</button>)}
+      </div>}
+      {agents.terminalDialog}
+      <div className="hd-term" ref={node} hidden={!direct}/>
+      {online&&(pane?<>
+        <Timeline quote={quote.insert} key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
+          paused={direct||blocked||!!dialog||visible} openTerminal={terminal} togglePreview={agents.togglePreview} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} previewing={agents.previewing}
+          outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure}/>
+        {!direct&&<Composer field={field} undo={quote.undo} key={agents.viewKey} pane={pane} busy={agents.locatingNow?'正在定位…':busy} draft={draft} update={update} attach={attach} send={send}/>}
+      </>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
     </main>
     {online&&dialog==='quota'&&<QuotaDialog {...quota} close={()=>setDialog(null)}/>}
     {dialog&&dialog!=='quota'&&<div className="shade" onClick={()=>setDialog(null)}>

@@ -1,5 +1,6 @@
 // Runs in Chromium before the app loads. No Tauri runtime, keys or SSH are involved.
 module.exports = function install({system,blocked,blank}) {
+  if(self!==top)return
   if(!blank&&!localStorage.getItem('herdr.servers.v1')) localStorage.setItem('herdr.servers.v1',JSON.stringify({
     selected:'demo', profiles:[{id:'demo',host:'server.test',port:22,user:'demo',herdrPath:''}],pins:{'server.test:22':'SHA256:'+'A'.repeat(43)}
   }))
@@ -169,6 +170,7 @@ module.exports = function install({system,blocked,blank}) {
       if (state.gen===gen) state.connected=false
       return
     }
+    if(cmd==='desktop_save_preview') return 'Herdr-'+a.name
     if (!state.connected || gen!==state.gen) fail(cmd+' used an inactive connection')
     const p = panes.find(x=>x.pane_id===paneId)
     if (!p && (cmd==='herdr_read' || cmd==='herdr_history')) throw new Error('面板已经关闭')
@@ -233,7 +235,12 @@ module.exports = function install({system,blocked,blank}) {
         if (!a.name || !a.data || btoa(atob(a.data))!==a.data) fail('expected a name and raw base64')
         return '/srv/demo/.herdr-uploads/ABC123DEF'+(456+uploadCount++)+'-'+a.name
       }
-      case 'herdr_preview_image':
+      case 'herdr_preview_file':
+        if(!p||p.terminal_id!==terminalId) fail('wrong file target')
+        if(a.path==='/srv/demo/Codex/报告 1.html')return 'data:text/html;base64,'+btoa(
+          '<style>body{padding:20px}</style><details><summary>Details</summary>42</details><script>document.body.remove()</script><img src="https://example.org/tracker"><a href="https://example.org/">test</a>')
+        if(a.path==='/srv/demo/Codex/missing.png')throw Error('附件不存在')
+
         if (a.path!=='/srv/demo/Codex/plot.png') fail('unexpected image preview path')
         const canvas=document.createElement('canvas')
         const ctx=canvas.getContext('2d')

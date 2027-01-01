@@ -1,3 +1,5 @@
+import { useQuote } from '../../../ui/direct/Quote';
+import { dismissSessionDialog } from '../../../ui/direct/SessionDialog';
 import { Diagnostics } from '../../../ui/direct/Diagnostics';
 import { useQuota } from '../../../ui/direct/Quota';
 import { QuotaDialog } from '../../../ui/direct/QuotaDialog';
@@ -78,9 +80,8 @@ export default function Herdr() {
   const quota = useQuota(liveGen,agents.isCurrent);
   const recovery=useLaunchRecovery(liveGen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane = agents.current;
-  const [bound, setTerminal] = useState(false);
-  const direct=agents.direct;
-  const terminal=bound||direct;
+  const terminal=agents.direct;
+  useEffect(()=>{if(terminal)setNote('')},[terminal]);
   const darkTerminal=terminal && online && !settings && !reader;
   useEffect(()=>{
     native?.chatBars?.(darkTerminal || appearance.scheme==='dark');
@@ -89,7 +90,6 @@ export default function Herdr() {
   const [extra, setExtra] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [posted, setPosted] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [voicing,setVoicing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string,{text:string;images:Photo[]}>>({});
   const [confirmStop, setConfirmStop] = useState(false);
@@ -98,13 +98,12 @@ export default function Herdr() {
   const [previousKey,setPreviousKey]=useState(()=>native?.previousPublicKey?.()||'');
   const keyError=keyState==='invalid'||keyState==='locked'||keyState==='unavailable';
   const selected=pane&&!agents.waiting?identity(pane):'';
-  const id = direct ? 'direct/'+liveGen : selected ? (bound?'pty/':'')+selected : '';
+  const id = terminal ? 'direct/'+liveGen+'/'+agents.viewKey : selected;
   const showOutline = !!id && outlineFor===id && !agents.drawer && online && !terminal && !settings;
   useEffect(()=>{
     if (!showOutline && outlineFor) setOutlineFor('');
   },[showOutline,outlineFor]);
   const active = useRef(id); active.current = id;
-  const rawTarget=useRef('');
   const media = useRef<{gen:number;id:string;token:string;type:'photo'|'voice'}>();
   const mediaSerial=useRef(0);
   const mediaTimer=useRef(0);
@@ -118,16 +117,17 @@ export default function Herdr() {
   function setText(value:string) {
     setDrafts(d => ({...d,[id]:{text:value,images:d[id]?.images || []}}));
   }
+  const quote=useQuote(draft,liveGen+'/'+id,text,setText);
   function setImages(value:Photo[]) {
     setDrafts(d => ({...d,[id]:{images:value,text:d[id]?.text || ''}}));
   }
   function removeDrafts(key:string) {
     setDrafts(d=>Object.fromEntries(Object.entries(d).filter(([id])=>
-      !id.startsWith(key+'/')&&!id.startsWith('pty/'+key+'/'))));
+      !id.startsWith(key+'/')&&!id.startsWith('direct/'+liveGen+'/'+key+'/'))));
   }
-  const occupied = !online || !!sending || picking || busy || voicing;
+  const occupied = !online || !!sending || picking || agents.locatingNow || voicing;
   const blocked = occupied || typing;
-  const composeLocked=blocked||(!direct&&agents.waiting);
+  const composeLocked=blocked||(!terminal&&agents.waiting);
   const blockRef=useRef(blocked);blockRef.current=blocked;
   const origin = useRef<{x:number;y:number}>();
   function openOutline(){
@@ -142,54 +142,35 @@ export default function Herdr() {
   };
   function choose(p:Pane) {
     if (blockRef.current||inSend.current) return false;
-    setPosted(0);setExtra(false);setTerminal(false);
+    setPosted(0);setExtra(false);
     return agents.choose(p);
   }
   const verify=(p:Pane,focused:boolean)=>invoke<void>('herdr_check',{...target(link.gen,p),focused});
   function directTerminal(){
     if(blocked||inSend.current||!ssh.current?.isCurrent(liveGen))return;
     draft.current?.blur();
-    setExtra(false);setOutlineFor('');setTerminal(false);
+    setExtra(false);setOutlineFor('');
     agents.enterDirect();
   }
-  async function openTerminal(){
-    if (blocked) return;
-    if(!pane){directTerminal();return;}
-    if(pane.firstPrompt){notify('请先发送新对话的第一条消息');return;}
-    if(agents.waiting){setOutlineFor('');agents.togglePreview();return;}
-    setBusy(true);
-    try {
-      await invoke('herdr_focus',target(link.gen,pane));
-      await verify(pane,true);
-      if (ssh.current?.isCurrent(link.gen)&&active.current===id) {
-        rawTarget.current=selected;setTerminal(true);setExtra(false);
-      }
-    } catch(e){
-      if(agents.isCurrent()){notify(message(e));void agents.refresh();}
-    } finally {if(agents.isCurrent())setBusy(false);}
+  function openTerminal(){
+    if(blocked||inSend.current)return;
+    if(agents.previewing){agents.togglePreview();return}
+    draft.current?.blur();
+    setExtra(false);setOutlineFor('');
+    void agents.openTerminal();
   }
   function leaveTerminal(){
     ssh.current?.term.blur();
-    setTerminal(false);
     setMenu(false);
-    if(direct){
-      agents.leaveDirect();
-      if(!pane)agents.setDrawer(true);
-      return;
-    }
-    setRefresh(n=>n+1);
-    void agents.refresh();
+    agents.leaveDirect();
+    if(!pane)agents.setDrawer(true);
   }
   useEffect(()=>{
     if(keysLane.current.id!==id){
       keysLane.current={gen:liveGen,id,broken:false,count:0,tail:Promise.resolve()};
       setTyping(false);
     }
-    if(bound && rawTarget.current!==selected){
-      ssh.current?.term.blur();setTerminal(false);setMenu(false);agents.setDrawer(true);
-      notify('原始终端的目标已变化，请重新选择');
-    }
-  },[bound,selected,id,liveGen]);
+  },[id,liveGen]);
   function keyPress(key:string) {
     if(!pane || !usable(pane) || occupied || inSend.current) return;
     const gen=link.gen;
@@ -240,9 +221,9 @@ export default function Herdr() {
       if (next.state !== 'online') {
         // The shared PTY has no stable destination across SSH connections.
         setDrafts(d=>Object.fromEntries(Object.entries(d).filter(([id])=>!id.startsWith('direct/'))));
-        setQuotaOpen(false); setSettings(false); setReader(false); setMenu(false); setTerminal(false); setExtra(false);
+        setQuotaOpen(false); setSettings(false); setReader(false); setMenu(false); setExtra(false);
         endMedia();keysLane.current.broken=true;setTyping(false);
-        sendToken.current++;inSend.current=false;setSending('');setBusy(false);setConfirmStop(false);
+        sendToken.current++;inSend.current=false;setSending('');setConfirmStop(false);
         if(next.state==='idle')setKeyState(native?.keyState?.());
       } else {setNote('');setGenerated(false);}
     }, notify);
@@ -280,6 +261,7 @@ export default function Herdr() {
 
   useEffect(() => {
     window.__herdrBack = () => {
+      if(dismissSessionDialog())return 'hint';
       if (quotaOpen) {setQuotaOpen(false);return 'hint';}
       if (inSend.current||keysLane.current.count>0) {notify('正在写入，请稍候');return 'hint';}
       if (showOutline) setOutlineFor('');
@@ -327,8 +309,8 @@ export default function Herdr() {
   }
   async function send(enter: boolean) {
     const c = ssh.current;
-    if (composeLocked || !c || (!direct&&!pane) || !id || inSend.current || keysLane.current.count>0 ||
-        (bound&&rawTarget.current!==selected) || (direct&&images.length>0) ||
+    if (composeLocked || !c || (!terminal&&!pane) || !id || inSend.current || keysLane.current.count>0 ||
+        (terminal&&images.length>0) ||
         (!terminal&&!usable(pane)&&!commandLine) || (!text.trim() && !images.length)) return;
     if(!terminal&&pane?.firstPrompt&&(!enter||pane.stale||images.length||text.trimStart().startsWith('/'))){
       notify('请先发送一条普通文字消息，或刷新会话状态');return;
@@ -349,7 +331,7 @@ export default function Herdr() {
       guard();
       const files:string[]=[];
       for (const [i,img] of images.entries()) {
-        await verify(pane!,terminal);guard();
+        await verify(pane!,false);guard();
         setSending('上传图片 '+(i+1)+'/'+images.length);
         if (!img.path) {
           const result=await invoke<string>('herdr_upload',{gen,data:img.data});
@@ -360,16 +342,16 @@ export default function Herdr() {
         }
         files.push(img.path);
       }
-      if(terminal||images.length)await verify(pane!,terminal);
+      if(images.length)await verify(pane!,false);
       guard();setSending('正在写入…');
       return (files.length?'请读取图片 '+files.join(' ')+' 。':'')+text;
     }
     try {
       if(terminal){
         paste(text,c.term.modes.bracketedPasteMode);
-        // The sidebar operates the visible PTY. Never upload media or look
+        // Both entries operate the visible PTY. Never upload media or look
         // up a pane when sending explicitly composed terminal text.
-        await c.pasteToTerminal(gen,direct?text:content,enter,current);
+        await c.pasteToTerminal(gen,text,enter,current);
       } else {
         const data=await content();guard();
         await invoke('herdr_send',{...target(gen,pane!),text:data,enter});
@@ -415,14 +397,13 @@ export default function Herdr() {
       onTouchEnd={e=>{
         const t=e.changedTouches[0],o=origin.current;
         origin.current=undefined;
-        if(!o||terminal||agents.drawer||showOutline||Math.abs(o.y-t.clientY)>=52)return;
+        if(!o||window.getSelection()?.isCollapsed===false||terminal||agents.drawer||showOutline||Math.abs(o.y-t.clientY)>=52)return;
         if(o.x<65 && t.clientX-o.x>72) openList();
         if(o.x>e.currentTarget.getBoundingClientRect().right-65 && o.x-t.clientX>72) openOutline();
       }}>
       {terminal ? <header className="hd-row">
         <button aria-label="返回对话" disabled={blocked} onClick={leaveTerminal}><ArrowLeft size={20}/> 对话</button>
-        {direct?<div className="hd-direct-host"><strong>Herdr · 共享焦点</strong><small>{serverLabel()}</small></div>:
-          <><strong>原始终端</strong><small className="hd-raw-id">{pane?.pane_id}</small></>}
+        <div className="hd-direct-host"><strong>Herdr · 共享焦点</strong><small>{serverLabel()}</small></div>
         <button className="hd-push" disabled={!!sending} aria-label="Herdr 快捷操作" onClick={() => setMenu(true)}><PanelsTopLeft size={19}/></button>
         <button aria-label="连接设置" disabled={!!sending} onClick={() => setSettings(true)}><Settings2 size={20}/></button>
       </header>:
@@ -441,8 +422,9 @@ export default function Herdr() {
             <button aria-label="打开对话目录" aria-expanded={showOutline} disabled={blocked||!pane||agents.waiting} onClick={openOutline}><ListOrdered size={21}/></button>
           </div>
         </nav>}
-      {!bound&&online&&pane?<Timeline key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
-        openTerminal={openTerminal} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} paused={direct||agents.drawer||settings||!!sending||showOutline} previewing={agents.previewing}
+      {agents.terminalDialog}
+      {online&&pane?<Timeline quote={quote.insert} key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
+        openTerminal={openTerminal} togglePreview={agents.togglePreview} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} paused={terminal||agents.drawer||settings||blocked||quotaOpen||showOutline} previewing={agents.previewing}
         outline={showOutline} closeOutline={()=>setOutlineFor('')} font={reading}/> :
         !terminal&&<div className="hd-empty"><p>{agents.error||'正在获取会话…'}</p><button onClick={openList}>查看会话列表</button></div>}
       <div className="hd-term" ref={node}/>
@@ -462,8 +444,9 @@ export default function Herdr() {
         </button>)}
         <small>上传至服务器并发送路径<br/>请确认当前面板能读图</small>
       </div>}
-      {(direct || (bound&&rawTarget.current===selected) || (!terminal&&(usable(pane)||agents.waiting)) || commandLine) && <div className="hd-compose">
-        {commandLine||direct?<SquareTerminal className="hd-shell-icon" size={20} aria-hidden/>:<>
+      {!terminal&&!composeLocked&&quote.undo}
+      {(terminal || usable(pane) || agents.waiting || commandLine) && <div className="hd-compose">
+        {commandLine||terminal?<SquareTerminal className="hd-shell-icon" size={20} aria-hidden/>:<>
         {!terminal && !pane?.firstPrompt && !text && !images.length && <button aria-label="更多按键" disabled={agents.waiting} onClick={()=>setExtra(!extra)}>{extra?<X size={20}/>:<Plus size={22}/>}</button>}
         {!pane?.firstPrompt&&<button aria-label="选择图片" disabled={composeLocked || images.length >= 4} onClick={() => {
           if (images.length) notify('最多四张，超出的图片会略过');
@@ -471,8 +454,8 @@ export default function Herdr() {
         }}><ImagePlus size={21}/></button>}
         <button aria-label="语音输入" disabled={composeLocked} onClick={() => startMedia('voice')}><Mic size={21}/></button>
         </>}
-        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={terminal?'发送前核对焦点':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
-          readOnly={!!sending||(!direct&&agents.waiting)} onChange={e => setText(e.target.value)} />
+        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={terminal?'发到屏幕上选中的面板':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
+          readOnly={!!sending||agents.locatingNow||(!terminal&&agents.waiting)} onChange={e => setText(e.target.value)} />
         {!commandLine&&(terminal || !pane?.firstPrompt&&(text || images.length>0)) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
         <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
       </div>}
@@ -481,7 +464,7 @@ export default function Herdr() {
         onClosed={removeDrafts} blocked={blocked} recovery={recovery} terminal={directTerminal}
         settings={()=>{agents.setDrawer(false);setSettings(true);}}/>}
       {online && quotaOpen && <QuotaDialog {...quota} close={()=>setQuotaOpen(false)}/>}
-      {(picking || sending) && <small className="hd-job">{sending || '正在选择图片…'}</small>}
+      {(picking || sending || agents.locatingNow) && <small className="hd-job">{agents.locatingNow?'正在定位终端…':sending || '正在选择图片…'}</small>}
       {menu && <div className="hd-shade" onClick={() => setMenu(false)}>
         <section role="dialog" aria-label="Herdr 快捷操作" onClick={e => e.stopPropagation()}>
           <div className="hd-row"><strong>Herdr 快捷操作</strong><button className="hd-push" aria-label="关闭操作" onClick={() => setMenu(false)}><X size={20}/></button></div>

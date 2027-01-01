@@ -1,4 +1,4 @@
-//! Desktop attachment transfers. Only a constant bootstrap and the embedded
+//! Attachment transfers. Only a constant bootstrap and the embedded
 //! script length go into the command. Requests and file bytes travel on stdin.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -8,9 +8,11 @@ use crate::ssh::exchange;
 use crate::Sessions;
 
 const SCRIPT: &[u8] = include_bytes!("../remote/herdr_files.py");
+#[cfg(any(feature = "desktop", test))]
 const MAX_FILE: usize = 20 * 1024 * 1024;
 const MAX_IMAGE: usize = 8 * 1024 * 1024;
-const BAD_IMAGE: &str = "只能预览当前项目或上传目录中不超过 8 MiB 的 PNG、JPEG、GIF、WebP 图片";
+const MAX_HTML: usize = 2 * 1024 * 1024;
+const BAD_FILE: &str = "只能查看当前项目或上传目录中的 PNG、JPEG、GIF、WebP 图片和 HTML 文件";
 
 fn command() -> String {
     format!(
@@ -63,6 +65,7 @@ fn safe_name(name: &str) -> String {
     clean
 }
 
+#[cfg(any(feature = "desktop", test))]
 fn upload_request(name: &str, data: &str) -> Result<Vec<u8>, String> {
     const TOO_LARGE: &str = "附件不能超过 20 MiB";
     const INVALID: &str = "附件编码无效";
@@ -87,6 +90,7 @@ fn upload_request(name: &str, data: &str) -> Result<Vec<u8>, String> {
     Ok(input)
 }
 
+#[cfg(any(feature = "desktop", test))]
 fn upload_path(home: &str, name: &str, response: Vec<u8>) -> Result<String, String> {
     const INVALID: &str = "服务器返回了无效的附件路径";
     let path = String::from_utf8(response).map_err(|_| INVALID)?;
@@ -101,24 +105,24 @@ fn upload_path(home: &str, name: &str, response: Vec<u8>) -> Result<String, Stri
     Ok(path)
 }
 
-fn image_path(home: &str, path: &str) -> Result<(String, &'static str), String> {
+fn preview_path(home: &str, path: &str) -> Result<(String, &'static str), String> {
     if path.len() > 4096 || path.contains('\\') || path.chars().any(char::is_control) {
-        return Err(BAD_IMAGE.into());
+        return Err(BAD_FILE.into());
     }
     let relative = path
         .strip_prefix(home)
         .or_else(|| path.strip_prefix("~/"))
-        .ok_or(BAD_IMAGE)?;
-    let (root, tail) = relative.split_once('/').ok_or(BAD_IMAGE)?;
+        .ok_or(BAD_FILE)?;
+    let (root, tail) = relative.split_once('/').ok_or(BAD_FILE)?;
     if root.is_empty()
         || tail
             .split('/')
             .any(|part| part.is_empty() || part.starts_with('.'))
     {
-        return Err(BAD_IMAGE.into());
+        return Err(BAD_FILE.into());
     }
     if root.starts_with('.') {
-        let (base, token) = tail.split_once('-').ok_or(BAD_IMAGE)?;
+        let (base, token) = tail.split_once('-').ok_or(BAD_FILE)?;
         let valid_token = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_alphanumeric());
         let valid = match root {
             ".herdr-uploads" => valid_token(base) && !token.is_empty() && safe_name(token) == token,
@@ -128,10 +132,14 @@ fn image_path(home: &str, path: &str) -> Result<(String, &'static str), String> 
             _ => false,
         };
         if !valid {
-            return Err(BAD_IMAGE.into());
+            return Err(BAD_FILE.into());
         }
     }
-    let mime = match tail
+    Ok((format!("{home}{relative}"), preview_mime(tail)?))
+}
+
+fn preview_mime(name: &str) -> Result<&'static str, String> {
+    let mime = match name
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .as_deref()
@@ -140,13 +148,20 @@ fn image_path(home: &str, path: &str) -> Result<(String, &'static str), String> 
         Some("gif") => "image/gif",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
-        _ => return Err(BAD_IMAGE.into()),
+        Some("html" | "htm") => "text/html",
+        _ => return Err(BAD_FILE.into()),
     };
-    Ok((format!("{home}{relative}"), mime))
+    Ok(mime)
 }
 
-fn data_url(mime: &str, bytes: &[u8]) -> Result<String, String> {
+fn check_type(mime: &str, bytes: &[u8]) -> Result<(), String> {
     let valid = match mime {
+        "text/html" => {
+            bytes.len() <= MAX_HTML
+                && !bytes.contains(&0)
+                && bytes.contains(&b'<')
+                && std::str::from_utf8(bytes).is_ok()
+        }
         "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff") && bytes.ends_with(b"\xff\xd9"),
         "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"),
         "image/gif" => bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a"),
@@ -154,16 +169,81 @@ fn data_url(mime: &str, bytes: &[u8]) -> Result<String, String> {
         _ => false,
     };
     if !valid || bytes.len() > MAX_IMAGE {
-        return Err(BAD_IMAGE.into());
+        return Err(BAD_FILE.into());
     }
+    Ok(())
+}
+
+fn data_url(mime: &str, bytes: &[u8]) -> Result<String, String> {
+    check_type(mime, bytes)?;
     let mut url = format!("data:{mime};base64,");
     STANDARD.encode_string(bytes, &mut url);
     Ok(url)
 }
 
+/// Export exactly the bytes shown, even if the remote file has changed. Only
+/// the native host supplies the directory. Never follow or replace a collision.
+#[cfg(feature = "desktop")]
+pub fn save_preview(downloads: &std::path::Path, name: &str, url: &str) -> Result<String, String> {
+    use std::{
+        fs::OpenOptions,
+        io::{ErrorKind, Write},
+    };
+    let mime = preview_mime(name)?;
+    let base = name.rsplit(['/', '\\']).next().ok_or(BAD_FILE)?;
+    let (stem, ext) = base.rsplit_once('.').ok_or(BAD_FILE)?;
+    let stem: String = stem
+        .chars()
+        .filter(|c| c.is_alphanumeric() || "_- ".contains(*c))
+        .take(50)
+        .collect();
+    let stem = if stem.trim().is_empty() {
+        "file"
+    } else {
+        stem.trim()
+    };
+    let encoded = url
+        .strip_prefix(&format!("data:{mime};base64,"))
+        .ok_or(BAD_FILE)?;
+    if encoded.len() > MAX_IMAGE.div_ceil(3) * 4 {
+        return Err(BAD_FILE.into());
+    }
+    let data = STANDARD.decode(encoded).map_err(|_| BAD_FILE)?;
+    check_type(mime, &data)?;
+    for n in 0..100 {
+        let filename = if n == 0 {
+            format!("Herdr-{stem}.{ext}")
+        } else {
+            format!("Herdr-{stem} ({n}).{ext}")
+        };
+        let path = downloads.join(&filename);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(mut file) => {
+                if file.write_all(&data).and_then(|_| file.sync_all()).is_ok() {
+                    return Ok(filename);
+                }
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => break,
+        }
+    }
+    Err("无法保存，请检查下载目录的权限和剩余空间".into())
+}
+
 impl Sessions {
     /// Upload a user-selected file as private, non-executable data. The caller
     /// supplies raw base64 and receives the verified absolute remote path.
+    #[cfg(feature = "desktop")]
     pub async fn upload_file(
         &self,
         gen: u64,
@@ -179,12 +259,27 @@ impl Sessions {
     }
 
     /// Explicit user action only. The server checks ownership and active
-    /// project directories again before it reads any image bytes.
-    pub async fn preview_image(&self, gen: u64, path: String) -> Result<String, String> {
+    /// project directory for the requested pane before reading file bytes.
+    pub async fn preview_file(
+        &self,
+        gen: u64,
+        pane_id: String,
+        terminal_id: String,
+        path: String,
+    ) -> Result<String, String> {
         let ssh = self.session(gen)?;
-        let (path, mime) = image_path(&ssh.home, &path)?;
-        let input = request(json!({"op":"preview", "path":path}), 0);
-        let bytes = exchange(ssh, command(), input, MAX_IMAGE, 90).await?;
+        let (path, mime) = preview_path(&ssh.home, &path)?;
+        let input = request(
+            json!({"op":"preview","pane":pane_id,"terminal":terminal_id,"path":path}),
+            0,
+        );
+        let limit = if mime == "text/html" {
+            MAX_HTML
+        } else {
+            MAX_IMAGE
+        };
+        let bytes = exchange(ssh, command(), input, limit, 90).await?;
+        self.session(gen)?;
         data_url(mime, &bytes)
     }
 }
@@ -249,6 +344,35 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn exports_do_not_replace_existing_files_or_use_untrusted_paths() {
+        let dir = std::env::temp_dir().join(format!("herdr-export-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let html = data_url("text/html", b"<details/>").unwrap();
+        assert!(save_preview(&dir, "bad.exe", &html).is_err());
+        assert!(save_preview(&dir, "bad.png", &html).is_err());
+        let first = save_preview(&dir, "../../report.html", &html).unwrap();
+        assert_eq!(first, "Herdr-report.html");
+        let next = save_preview(&dir, "report.html", &html).unwrap();
+        assert_ne!(first, next);
+        assert_eq!(std::fs::read(dir.join(first)).unwrap(), b"<details/>");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn html_requires_bounded_utf8() {
+        let (_, mime) = preview_path(HOME, "~/Codex/图 1.HTML").unwrap();
+        assert_eq!(mime, "text/html");
+        assert!(data_url(mime, b"<details/>")
+            .unwrap()
+            .starts_with("data:text/html;base64,"));
+        assert!(data_url(mime, b"<p>\x00").is_err());
+        assert!(data_url(mime, b"<p>\xff").is_err());
+        assert!(data_url(mime, &vec![b'<'; MAX_HTML + 1]).is_err());
+        assert!(preview_path(HOME, "~/Codex/../bad.html").is_err());
+    }
+
     #[test]
     fn preview_rejects_links_hidden_paths_and_wrong_type() {
         for bad in [
@@ -266,17 +390,17 @@ mod tests {
             "~/.herdr-uploads/other.png",
             "~/.claudedeck-images/a.jpg",
         ] {
-            assert!(image_path(HOME, bad).is_err(), "{bad}");
+            assert!(preview_path(HOME, bad).is_err(), "{bad}");
         }
         for good in [
             "~/Codex/图.png",
             "/srv/demo/.herdr-uploads/123456789ABC-a.png",
         ] {
-            let (path, mime) = image_path(HOME, good).unwrap();
+            let (path, mime) = preview_path(HOME, good).unwrap();
             assert!(path.starts_with(HOME));
             assert_eq!(mime, "image/png");
         }
-        assert!(image_path(HOME, "~/.claudedeck-images/phone-123456789ABC.jpg").is_ok());
+        assert!(preview_path(HOME, "~/.claudedeck-images/phone-123456789ABC.jpg").is_ok());
         let gif = STANDARD
             .decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
             .unwrap();

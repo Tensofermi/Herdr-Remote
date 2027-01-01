@@ -41,6 +41,15 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
+async fn desktop_save_preview(name: String, url: String) -> Result<String, String> {
+    blocking(move || {
+        let downloads = dirs::download_dir().ok_or("找不到本机下载目录")?;
+        herdr_core::save_preview(&downloads, &name, &url)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn desktop_keys() -> Result<PublicKeys, String> {
     blocking(keys::list).await
 }
@@ -117,7 +126,7 @@ relay! {
     herdr_focus => focus(pane_id: String, terminal_id: String, binding: String) -> ();
     herdr_upload => upload(data: String) -> String;
     herdr_upload_file => upload_file(name: String, data: String) -> String;
-    herdr_preview_image => preview_image(path: String) -> String;
+    herdr_preview_file => preview_file(pane_id: String, terminal_id: String, path: String) -> String;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -228,6 +237,7 @@ pub(crate) fn run() {
             crate::speech::speech_audio,
             crate::speech::speech_stop,
             desktop_keys,
+            desktop_save_preview,
             desktop_generate,
             herdr_probe,
             herdr_test,
@@ -253,7 +263,7 @@ pub(crate) fn run() {
             herdr_history,
             herdr_upload,
             herdr_upload_file,
-            herdr_preview_image,
+            herdr_preview_file,
         ])
         .run(context)
         .expect("error while running Herdr Remote");

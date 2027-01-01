@@ -1,8 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { FileText, Image as Picture, X } from 'lucide-react';
-import { showNotice } from '../../ui/lib/clipboard';
+import { FileText, X } from 'lucide-react';
 
 export type Attachment={file:File; remote?:string};
 export type Draft={text:string; files:Attachment[]};
@@ -64,38 +62,4 @@ export async function prepare(draft:Draft, gen:number, verify:()=>Promise<void>,
   if(lines.length){await verify();guard()}
 
   return lines.length?['请读取以下附件',...lines,text].filter(Boolean).join('\n'):text;
-}
-
-export const PreviewContext=createContext(0);
-export function Media({text}:{text:string}){
-  const gen=useContext(PreviewContext);
-  // Only show explicit local paths. Never fetch a URL or open a remote path automatically.
-  const paths=[...new Set(Array.from(text.matchAll(/(?:^|[^\w:/])((?:~\/|\/)[^\n\r<>"'`()，。：*|]*?\.(?:png|jpe?g|gif|webp)(?![A-Za-z0-9_]))/gi),m=>m[1]))].slice(0,8);
-  if(!paths.length)return null;
-  return <div className="media">{paths.map(path=><Preview key={path} gen={gen} path={path}/>)}</div>;
-}
-function Preview({gen,path}:{gen:number;path:string}){
-  const [busy,wait]=useState(false);
-  const [src,set]=useState('');
-  const name=path.split('/').pop();
-  useEffect(()=>{
-    if(!src)return;
-    const dismiss=(e:KeyboardEvent)=>{if(e.key==='Escape')set('')};
-    window.addEventListener('keydown',dismiss);return ()=>window.removeEventListener('keydown',dismiss);
-  },[src]);
-  async function read(){
-    wait(true);
-    try{
-      const url=await invoke<string>('herdr_preview_image',{gen,path});
-      if(!/^data:image\/(?:jpeg|png|gif|webp);base64,/.test(url))throw Error('图片格式不支持');
-      set(url);
-    }catch(e){showNotice(String(e))}finally{wait(false)}
-  }
-  return <>
-    <button title={path} aria-label={'预览图片 '+name} disabled={busy} onClick={read}><Picture size={16}/>{busy?'正在读取…':'预览 '+name}</button>
-    {src&&createPortal(<div className="lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={()=>set('')}>
-      <button onClick={()=>set('')} aria-label="关闭预览"><X/></button>
-      <img src={src} alt={name} onClick={e=>e.stopPropagation()} onError={()=>{set('');showNotice('图片无法解码')}}/>
-    </div>,document.body)}
-  </>;
 }

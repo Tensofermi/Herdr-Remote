@@ -4,6 +4,7 @@ The Rust caller loads this module into a private dictionary. A profile can
 name working directories, never a command or a source file to execute.
 """
 from contextlib import closing
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -528,28 +529,118 @@ def shell_status(pane, info, rpc):
     return status
 
 
-def attach_update(pane, sid, cwd, rollouts):
-    """Display-only mtime for the confirmed session. Never consult it to
-    resolve identity or include it in before/after history comparisons.
+def recent_lines(path, flags, max_bytes=None, require_newline=False):
+    """Read a snapshot backwards, lazily. Keep one block and one spanning
+    record, not the whole file. Offsets remain absolute across page requests.
     """
+    expected = regular(path)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        st = os.fstat(f.fileno())
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1
+                or not os.path.samestat(expected, st)):
+            raise ValueError("untrusted transcript")
+        end = st.st_size
+        base = max(0, end - max_bytes) if max_bytes is not None else 0
+        if base:
+            flags["limited"] = True
+            f.seek(base - 1)
+            if f.read(1) != b"\n":
+                f.readline(end - base)
+                base = f.tell()
+        trailing = require_newline
+        fragments = []
+        while end > base:
+            size = min(end - base, 128 * 1024)
+            end -= size
+            f.seek(end)
+            data = f.read(size)
+            if len(data) != size:
+                raise ValueError("transcript changed while reading")
+            right = size
+            while True:
+                left = data.rfind(b"\n", 0, right) + 1
+                if not trailing and right > left:
+                    fragments.append(data[left:right])
+                if left == 0 and end > base:
+                    break
+                if fragments:
+                    yield end + left, b"".join(reversed(fragments))
+                    fragments.clear()
+                trailing = False
+                if left == 0:
+                    break
+                right = left - 1
+
+
+def jsonl_message_time(agent, path, sid, cwd):
+    # Bound the cost of listing idle panes with large logs. A partial write,
+    # tool result or metadata-only resume must never promote an old thread.
+    for _, line in recent_lines(path, {}, 8 * 1024 * 1024, require_newline=True):
+        if agent == Agy.AGENT and Agy.USER_MARKER not in line and Agy.PLANNER_MARKER not in line:
+            continue
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                continue
+            if agent == Claude.AGENT:
+                role, message = row.get("type"), row.get("message")
+                if (row.get("sessionId") != sid or role not in ("user", "assistant")
+                        or not isinstance(message, dict) or message.get("role") != role
+                        or any(row.get(k) for k in Claude.HISTORY_EXCLUDED)):
+                    continue
+                directory = row.get("cwd", cwd)
+                if (not isinstance(directory, str) or "\0" in directory or ".." in Path(directory).parts
+                        or not Path(directory).is_relative_to(cwd)):
+                    continue
+                parts = Claude.parts(role, message.get("content"), row)
+                if not any(kind == role and text.strip() for _, kind, text in parts):
+                    continue
+                stamp = row.get("timestamp")
+            else:
+                if row.get("status") != Agy.COMPLETE or row.get("error"):
+                    continue
+                kind, content = (row.get("source"), row.get("type")), row.get("content")
+                if kind == Agy.USER:
+                    if row.get("tool_calls") or not Agy.prompt(content):
+                        continue
+                elif kind != Agy.PLANNER or not isinstance(content, str) or not content.strip():
+                    continue
+                stamp = row.get("created_at")
+        except (TypeError, ValueError, RecursionError):
+            continue
+        # The most recent public message needs an unambiguous timestamp.
+        if isinstance(stamp, str):
+            # Older Python accepts three or six fractional digits. AGY may emit nanoseconds.
+            iso = re.sub(r"\.(\d+)(?=Z|[+-])", lambda m: "." + m[1][:6].ljust(6, "0"), stamp)
+            parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return int(parsed.timestamp() * 1000)
+        return None
+
+
+def attach_update(pane, sid, cwd, rollouts):
+    """Display-only message time. No file mtime, focus or status fallback."""
     try:
-        if pane["agent"] == Codex.AGENT:
+        agent = pane["agent"]
+        if agent == Codex.AGENT:
             path = Path(rollouts[sid])
             if ".." in path.parts or not Codex.rollout(CODEX, path, sid):
                 return
-        elif pane["agent"] == Claude.AGENT:
-            if not Path(cwd).is_absolute():
-                return
+            regular(path)
+            with database(CODEX / Codex.HISTORY) as db:
+                row = db.execute(Codex.LAST_MESSAGE, (sid,)).fetchone()
+            updated = row[0] if row else None
+        elif agent == Claude.AGENT and Path(cwd).is_absolute():
             path = Claude.project(HOME, cwd) / (sid + ".jsonl")
-        elif pane["agent"] == Agy.AGENT:
-            path = Agy.transcript(AGY, sid)
+            updated = jsonl_message_time(agent, path, sid, cwd)
+        elif agent == Agy.AGENT:
+            updated = jsonl_message_time(agent, Agy.transcript(AGY, sid), sid, cwd)
         else:
             return
-        updated = regular(path).st_mtime_ns // 1_000_000
-        if 0 < updated <= 253_402_300_799_999:
+        if type(updated) is int and 0 < updated <= 253_402_300_799_999:
             pane["updatedAt"] = updated
     except ERRORS + (RuntimeError,):
-        pass  # Missing, unsafe or replaced log. The original binding is still authoritative.
+        pass  # An older schema or an unsafe log cannot affect the binding.
 
 
 def identify(pane, group, *, listing=False):

@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 from collections import deque
@@ -179,46 +178,7 @@ def fit(items, flags, mode, anchor):
 
 
 def recent_lines(path, flags, max_bytes=None, require_newline=False):
-    """Read a snapshot backwards, lazily. Keep one block and one spanning
-    record, not the whole file. Offsets remain absolute across page requests.
-    """
-    expected = identity["regular"](path)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-        st = os.fstat(f.fileno())
-        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1
-                or not os.path.samestat(expected, st)):
-            raise ValueError("untrusted transcript")
-        end = st.st_size
-        base = max(0, end - max_bytes) if max_bytes is not None else 0
-        if base:
-            flags["limited"] = True
-            f.seek(base - 1)
-            if f.read(1) != b"\n":
-                f.readline(end - base)
-                base = f.tell()
-        trailing = require_newline
-        fragments = []
-        while end > base:
-            size = min(end - base, 128 * 1024)
-            end -= size
-            f.seek(end)
-            data = f.read(size)
-            if len(data) != size:
-                raise ValueError("transcript changed while reading")
-            right = size
-            while True:
-                left = data.rfind(b"\n", 0, right) + 1
-                if not trailing and right > left:
-                    fragments.append(data[left:right])
-                if left == 0 and end > base:
-                    break
-                if fragments:
-                    yield end + left, b"".join(reversed(fragments))
-                    fragments.clear()
-                trailing = False
-                if left == 0:
-                    break
-                right = left - 1
+    return identity["recent_lines"](path, flags, max_bytes, require_newline)
 
 
 def text_blocks(body):

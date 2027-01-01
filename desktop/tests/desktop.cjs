@@ -406,11 +406,11 @@ async function reading(page) {
   assert.equal(await page.locator('.hd-index:visible').count(),0)
   await fits(page,feed)
   await snapshot(page,'conversation')
-  assert.equal((await calls(page,'herdr_preview_image')).length,0,'image preview must be opt-in')
+  assert.equal((await calls(page,'herdr_preview_file')).length,0,'image preview must be opt-in')
   await button(feed,'预览图片 plot.png').click()
   await page.waitForFunction(()=>Array.from(document.images).some(img=>
     img.src.startsWith('data:image/png') && img.naturalWidth===300))
-  assert.equal((await calls(page,'herdr_preview_image')).length,1)
+  assert.equal((await calls(page,'herdr_preview_file')).length,1)
   await button(page,'关闭预览').click()
   const old=await size()
   await button(page,'打开对话目录').click()
@@ -751,32 +751,87 @@ async function invalid(page) {
 
 async function focus(page) {
   await connect(page)
-  const enter=async()=>{
-    await button(page,'切换到终端').click()
-    await button(page,'返回对话').waitFor()
-  }
-  await enter()
-  await page.evaluate(()=>window.changeFocus())
-  await draft(page).waitFor()
-  assert((await calls(page,'herdr_check')).filter(c=>c.focused&&c.paneId==='w4:p1').length>=2)
-  await enter()
+  await draft(page).fill('只留在会话里')
   await hold(page,'herdr_check')
-  const refocus=()=>page.evaluate(()=>{
+  await button(page,'切换到终端').click()
+  await held(page)
+  await page.keyboard.type('j')
+  assert.equal((await calls(page,'herdr_write')).length,0,'no keystrokes while locating')
+  await release(page)
+  await button(page,'返回对话').waitFor()
+  await page.evaluate(()=>{terminalData('Exit? [y/n]');changeFocus()})
+  await page.locator('.xterm-rows').filter({hasText:'Exit?'}).waitFor()
+  await button(page,'下个面板').click()
+  await page.evaluate(()=>{
     window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
   })
-  await refocus()
+  await page.waitForTimeout(2150)
+  assert.equal((await calls(page,'herdr_check')).length,1,'manual focus changes must not bounce back to chat')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(()=>qa.calls.filter(c=>c.cmd==='herdr_write').map(c=>c.data).join('')==='\x02\t\x1b[B\r\x1b')
+  await snapshot(page,'exit-options')
+  await button(page,'返回对话').click()
+  assert.equal(await draft(page).inputValue(),'只留在会话里')
+  await hold(page,'herdr_focus')
+  await button(page,'切换到终端').click()
   await held(page)
-  await page.keyboard.type('j')
-  assert.equal((await calls(page,'herdr_write')).length,0,'an unresolved verification must block keyboard input')
-  // A second refocus supersedes the first check. Its delayed success cannot
-  // authorize keyboard input after focus has moved to a different terminal.
-  await page.evaluate(()=>window.changeFocus())
-  await refocus()
+  await page.evaluate(()=>changeFocus())
   await release(page)
-  await page.keyboard.type('x')
-  await draft(page).waitFor()
-  assert.equal((await calls(page,'herdr_write')).length,0,'stale focus verification enabled terminal input')
+  await button(page,'打开 Herdr 终端').click()
+  await button(page,'返回对话').waitFor()
+  assert.equal((await calls(page,'herdr_focus')).length,2)
+}
+
+async function outputs(page) {
+  await page.evaluate(()=>codexTurns.push({id:'b'.repeat(64),role:'assistant',
+    text:'核对完毕，先看下面两行。\n\n```text\n第一行\n第二行\n```\n\n[离线报告](报告%201.html) 和 `missing.png`'}))
+  await connect(page)
+  await chooseFile(page)
+  await draft(page).fill('原来的草稿')
+  const code=page.locator('.hd-message pre').filter({hasText:'第一行'})
+  await code.scrollIntoViewIfNeeded()
+  const select=()=>code.evaluate(el=>{
+    const r=document.createRange()
+    r.selectNodeContents(el)
+    getSelection().removeAllRanges()
+    getSelection().addRange(r)
+  })
+  await select()
+  await button(page,'引用').waitFor()
+  await snapshot(page,'quote')
+  await button(page,'引用').click()
+  assert.equal(await draft(page).inputValue(),'原来的草稿\n> 第一行\n> 第二行\n\n')
+  assert.equal(await page.locator('.attachments .file').count(),1)
+  assert.equal((await calls(page,'herdr_send')).length,0)
+  await snapshot(page,'draft-quote')
+  await button(page,'撤销引用').click()
+  assert.equal(await draft(page).inputValue(),'原来的草稿')
+  await select()
+  await page.locator('.hd-selection button').last().click()
+  await page.getByText('已复制选中文字').waitFor()
+  assert.equal((await calls(page,'herdr_preview_file')).length,0)
+  await page.getByRole('link',{name:'离线报告'}).click()
+  const frame=page.frameLocator('iframe')
+  await frame.locator('summary').click()
+  await frame.getByText('42').waitFor()
+  assert.equal(await frame.locator('body').evaluate(el=>getComputedStyle(el).paddingTop),'20px')
+  assert.equal(await page.locator('iframe').getAttribute('sandbox'),'')
+  assert.equal(await frame.locator('script,img[src],a[href]').count(),0)
+  await snapshot(page,'offline-report')
+  await button(page,'保存到本地').click()
+  await page.getByText(/已保存到下载目录/).waitFor()
+  const exportCall=(await calls(page,'desktop_save_preview'))[0]
+  assert.equal(exportCall.name,'报告 1.html')
+  assert(Buffer.from(exportCall.url.split(',')[1],'base64').toString().includes('<script>'))
+  await button(page,'关闭预览').click()
+  await button(page,'预览图片 missing.png').click()
+  await page.getByText(/附件不存在/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('dialog').waitFor({state:'detached'})
+  assert.equal((await calls(page,'herdr_write')).length,0)
 }
 
 async function directTerminal(page) {
@@ -924,6 +979,8 @@ async function identityRecovery(page) {
   await button(page,'刷新列表').click()
   await page.getByText(/会话 ID 暂未确认/).waitFor()
   await button(page,'切换到终端').click()
+  await page.getByRole('dialog',{name:'手动选择终端'}).getByText('取消').click()
+  await page.locator('.hd-rechecking').click()
   await page.locator('.hd-readonly pre').filter({hasText:'w4:p1'}).waitFor()
   assert((await calls(page,'herdr_read')).every(x=>x.binding===null&&x.paneId==='w4:p1'))
   await snapshot(page,'read-only')
@@ -1662,6 +1719,10 @@ async function sessionProjects(page) {
   await draft(page).fill(text)
   await click('最近更新')
   await recent(2,3,1,4)
+  await pane(page,4).click()
+  await click('刷新列表')
+  await recent(2,3,1,4)
+  await pane(page,1).click()
   await click('管理会话 w4:p4')
   assert(!await page.getByLabel('置顶会话').isVisible())
   await click('取消')
@@ -2252,7 +2313,7 @@ async function mockDevice(browser,origin,name,errors,projects) {
   const small=name==='device'||name==='sessions'
   const page=await browser.newPage({
     viewport:small?{width:920,height:650}:{width:1320,height:860},
-    locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce',
+    locale:'zh-CN',reducedMotion:'reduce',
   })
   page.setDefaultTimeout(7000)
   page.on('pageerror',e=>errors.push(e.message))
@@ -2271,7 +2332,13 @@ async function mockDevice(browser,origin,name,errors,projects) {
 async function main() {
   console.log('Mock screenshots:',out)
   const {preview}=await import('vite')
-  const server=await preview({root,logLevel:'warn',preview:{host:'127.0.0.1',port:0,strictPort:true}})
+  // Use native CSP for worker blocking. Playwright's injected service-worker
+  // shim itself tries to access forbidden storage in opaque preview frames.
+  const {security}=require('../src-tauri/tauri.conf.json').app
+  assert(security.dangerousDisableAssetCspModification.includes('style-src'))
+  const policy=security.csp
+  const headers={'Content-Security-Policy':Object.entries(policy).map(([key,value])=>key+' '+value).join('; ')}
+  const server=await preview({root,logLevel:'warn',preview:{headers,host:'127.0.0.1',port:0,strictPort:true}})
   const origin='http://127.0.0.1:'+server.httpServer.address().port
   let browser
   try {
@@ -2281,7 +2348,7 @@ async function main() {
     const cases=[
       ['servers',servers],['diagnostics',diagnostics],['reading',reading],['device',device],['routing',routing],['sessions',sessions],
       ['attachments',attachments],['switch',p=>interrupted(p,false)],['disconnect',p=>interrupted(p,true)],
-      ['invalid',invalid],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
+      ['invalid',invalid],['outputs',outputs],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
       ...['codex','agy','claude'].map(agent=>['new-thread-'+agent,page=>newThread(page,agent)]),
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],

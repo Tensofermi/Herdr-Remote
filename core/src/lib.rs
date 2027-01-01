@@ -20,7 +20,6 @@ mod contract;
 mod device;
 mod diagnostics;
 mod fault;
-#[cfg(feature = "desktop")]
 mod files;
 mod projects;
 mod reader;
@@ -31,6 +30,8 @@ mod work_dirs;
 pub use commands::{HistoryRequest, LaunchRequest, RenameRequest};
 pub use device::keygen;
 pub use diagnostics::Diagnostics;
+#[cfg(feature = "desktop")]
+pub use files::save_preview;
 /// Prevent cancelled login tasks from dropping an unprotected private key string.
 pub type DeviceSecret = zeroize::Zeroizing<String>;
 pub use session::{Sessions, TerminalEvents};

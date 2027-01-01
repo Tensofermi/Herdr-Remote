@@ -90,12 +90,14 @@ async fn check_names(first: &Sessions, second: &Sessions) {
     let id = env::var("TEST_ALIAS_PANE").unwrap();
     let a = panel(first, &id).await;
     let b = panel(second, &id).await;
+    assert_eq!(a["updatedAt"], 1_767_225_600_123_u64);
     assert_eq!(a["nameRevision"], 0);
     assert_eq!(b["nameRevision"], 0);
     let saved = rename(first, &a, "论文实验").await;
     assert_eq!(saved["conflict"], false);
     let current = panel(second, &id).await;
     assert_eq!(current["sharedName"], "论文实验");
+    assert_eq!(current["updatedAt"], a["updatedAt"]);
     assert_eq!(current["nameRevision"], saved["nameRevision"]);
     let catalog: Value =
         serde_json::from_str(&second.catalog(1, "cc".into()).await.unwrap()).unwrap();
@@ -230,6 +232,21 @@ async fn openssh_herdr() {
     check_projects(&first, &second).await;
     println!("PASS two SSH clients share project membership and detect concurrent track edits");
     check_names(&first, &second).await;
+    let agent = env::var("TEST_ALIAS_PANE").unwrap();
+    let pane = panel(&first, &agent).await;
+    let terminal = pane["terminal_id"].as_str().unwrap().to_owned();
+    let path = "~/Claude/图表 1.html".to_owned();
+    fs::write("Claude/图表 1.html", b"<details/>").unwrap();
+    let report = first
+        .preview_file(1, agent, terminal, path.clone())
+        .await
+        .unwrap();
+    assert_eq!(report, "data:text/html;base64,PGRldGFpbHMvPg==");
+    assert!(second
+        .preview_file(1, id.clone(), term.clone(), path)
+        .await
+        .is_err());
+    println!("PASS project-only HTML over SSH and stable message time after renaming");
     assert_eq!(panel(&second, &id).await["focused"], true);
     println!("PASS two devices rename, check history, reject stale edits and clear without switching focus");
 

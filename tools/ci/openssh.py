@@ -61,12 +61,14 @@ def alias_fixture(home, call):
     """A real foreground process with synthetic Claude registration and history."""
     cwd = home / "Claude"
     cwd.mkdir()
-    shutil.copy("/bin/sleep", home / "claude")
+    # Multi-call coreutils dispatches by argv[0] and cannot run as "claude".
+    shutil.copy("/usr/bin/python3", home / "claude")
     reply = json.loads(call(f"herdr workspace create --label names --focus --cwd {cwd}"))
     panel = reply["result"]["root_pane"]["pane_id"]
     if not re.fullmatch(r"[a-zA-Z0-9:]+", panel):
         raise RuntimeError("Invalid test panel")
-    call(f"herdr pane run {panel} '{home}/claude 120'")
+    command = shlex.join([str(home / "claude"), "-I", "-S", "-c", "import time; time.sleep(120)"])
+    call(f"herdr pane run {panel} {shlex.quote(command)}")
     wait_for(lambda: json.loads(call(f"herdr pane get {panel}"))["result"]["pane"].get("agent")
              == "claude", "synthetic Claude process")
     info = json.loads(call(f"herdr pane process-info --pane {panel}"))["result"]["process_info"]
@@ -80,7 +82,8 @@ def alias_fixture(home, call):
     project = home / ".claude/projects" / str(cwd).replace("/", "-")
     project.mkdir(parents=True)
     (project / f"{sid}.jsonl").write_text(json.dumps(dict(
-        sessionId=sid, cwd=str(cwd), type="user", message=dict(role="user", content="Original title"))) + "\n")
+        sessionId=sid, cwd=str(cwd), type="user", timestamp="2026-01-01T00:00:00.123Z",
+        message=dict(role="user", content="Original title"))) + "\n")
     return panel
 
 

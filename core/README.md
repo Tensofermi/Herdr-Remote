@@ -16,6 +16,8 @@
 
 面板和历史列表附带可选的 `sharedName` 与 `nameRevision`。版本 0 表示从未命名，缺少版本时禁止共享写入。调用 `Sessions::rename` 时提交打开编辑器后开始修改时的版本，空名称表示清除。冲突返回最新名称及版本，客户端应保留输入并让用户决定。写入结果不明确时只重新读取，不自动重发。
 
+侧栏「最近」仅在确认会话后读取消息时间。Codex 查询该会话最后一条提问或回复，Claude Code 和 AGY 从日志末尾向前查找完整的公开消息，最多回看 8 MiB。缺少有效时间的会话排在末尾。文件修改时间、焦点和工具活动不参与排序。
+
 [名称存储](remote/herdr_aliases.py)按服务器账号、助手和会话 ID 隔离。每次完整列表读取一次 JSON，空探针不读取。写入使用独立文件锁、同目录原子替换及 2 MiB 上限。清除时保留版本，防止迟到的请求恢复旧名称。目录权限为 `0700`，文件为 `0600`。遇到异常权限、符号链接或损坏文件时保留原文件，停用共享写入。
 
 ## 代码边界
@@ -25,7 +27,7 @@
 | [ssh.rs](src/ssh.rs) | 校验服务器配置、探测并核对主机公钥指纹、登录、定位 Herdr、建立独立命令通道 |
 | [session.rs](src/session.rs) | PTY 生命周期、连接编号、异步读写与事件 |
 | [commands.rs](src/commands.rs) | 校验参数，封装目录、模型、历史、操作和上传请求 |
-| [files.rs](src/files.rs) | 通过 `desktop` 特性提供普通文件上传与受限图片预览，桌面登录另支持已有的 RSA 密钥 |
+| [files.rs](src/files.rs) | 三端共用受限图片和 HTML 预览，`desktop` 特性另提供普通文件上传与下载目录保存 |
 | [device.rs](src/device.rs) | 生成兼容 OpenSSH 的设备密钥 |
 | [remote/](remote/) | 在 Linux 主机核对进程身份，适配三种助手和 Herdr 的本地接口 |
 | [native/speech.rs](native/speech.rs) | 客户端按需引入的朗读模块，独立使用本机凭据和 HTTPS |

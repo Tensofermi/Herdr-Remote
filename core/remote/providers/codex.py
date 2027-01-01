@@ -26,6 +26,11 @@ class Codex:
     IDENTITY = ("SELECT id, name, title, created_at_ms, rollout_path" + THREADS +
                 " ORDER BY updated_at_ms DESC")
     CATALOG = "SELECT id, name, first_user_message, created_at_ms, updated_at_ms, rollout_path" + THREADS
+    # Optional projection for the sidebar only. Older history schemas still
+    # support the conversation reader even when they have no message clock.
+    LAST_MESSAGE = """SELECT created_at_ms FROM thread_items WHERE thread_id=?
+                      AND item_type IN ('userMessage','agentMessage')
+                      ORDER BY rollout_ordinal DESC LIMIT 1"""
     VISIBLE = """SELECT item_json FROM thread_items WHERE thread_id=?
                   AND item_type IN ('userMessage','agentMessage')
                   ORDER BY rollout_ordinal DESC LIMIT 8"""

@@ -1,15 +1,14 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type RefObject, type ReactNode } from 'react';
 import { ArrowUp, Paperclip, SendHorizontal, LoaderCircle, CornerDownLeft } from 'lucide-react';
 import { shellReady, usable, name, type Pane } from '../../ui/direct/Conversations';
 import { AttachmentView, type Draft } from './Media';
 
-type Props={pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
+type Props={field:RefObject<HTMLTextAreaElement>;undo:ReactNode;pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
 function fitDraft(el:HTMLTextAreaElement){
   el.style.height='40px'; // Keep the minimum height while measuring, so the feed cannot jump.
   el.style.height=Math.min(160,Math.max(40,el.scrollHeight))+'px';
 }
-export function Composer({pane,draft,busy,update,attach,send}:Props){
-  const field=useRef<HTMLTextAreaElement>(null);
+export function Composer({field,undo,pane,draft,busy,update,attach,send}:Props){
   const picker=useRef<HTMLInputElement>(null);
   const shell=shellReady(pane);
   const enabled=usable(pane)||shell;
@@ -35,6 +34,7 @@ export function Composer({pane,draft,busy,update,attach,send}:Props){
       {draft.files.length>0&&<div className="attachments">{draft.files.map(({file},i)=>
         <AttachmentView key={i} file={file} busy={!!busy||!enabled} remove={()=>update({...draft,files:draft.files.filter((_,n)=>i!==n)})}/>
       )}</div>}
+      {!busy&&enabled&&undo}
       <textarea ref={field} rows={1} spellCheck={false} aria-label="输入草稿" value={draft.text}
         placeholder={!enabled?(pane.agent?'正在核对会话，暂时无法发送':'请打开原始终端查看当前状态'):pane.firstPrompt?'新对话的第一条消息':shell?'输入一条 Bash 命令':'发消息给 '+name(pane)+'…'}
         disabled={!enabled} readOnly={!!busy}

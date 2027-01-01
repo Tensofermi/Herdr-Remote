@@ -30,7 +30,7 @@
 body { overflow:hidden }
 * { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 32%,transparent) transparent }
 ::selection { background:color-mix(in srgb,var(--accent-text) 24%,transparent) }
-button,.hd-row,.brand,.serverbar,.topbar,.hd-setting,.settings header,.hd-search,.compose-tools,.actions,.file,.media,.signed,.auth header,.foot,.settings h3 {
+button,.hd-row,.brand,.serverbar,.topbar,.hd-setting,.settings header,.hd-search,.compose-tools,.actions,.file,.signed,.auth header,.foot,.settings h3 {
   display:flex; align-items:center; gap:8px;
 }
 button {
@@ -132,7 +132,7 @@ small { display:block; font-size:12px; color:var(--muted); font-weight:400 }
 .topbar .mode { font-size:13px; border:1px solid var(--line); color:var(--ink); padding-inline:11px }
 .topbar .mode[aria-expanded=true] { color:var(--accent-text); background:var(--accent-soft); border-color:transparent }
 .waiting { display:grid; place-items:center; color:var(--muted) }
-.hd-term { grid-area:2/1/4/-1; min-height:0; min-width:0; overflow:hidden; padding:10px; background:#101619 }
+.hd-term { grid-area:2/1/3/-1; min-height:0; min-width:0; overflow:hidden; padding:10px; background:#101619 }
 .hd-reading { position:relative; grid-area:2/1; min-width:0; container-type:inline-size }
 .desktop .center.raw .hd-reading { display:none }
 .hd-feed { position:absolute; inset:0; overflow:auto; overflow-anchor:none; font-size:17px; line-height:1.72; scrollbar-gutter:stable both-edges }
@@ -166,16 +166,13 @@ small { display:block; font-size:12px; color:var(--muted); font-weight:400 }
 .compose-tools button { color:var(--muted); font-size:13px; gap:6px }
 .compose-tools .send { width:35px; height:35px; border-radius:50%; padding:0 }
 .tool-tip { margin-left:auto; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.media,.attachments { display:flex; flex-wrap:wrap; gap:9px; margin:8px 4px }
+.attachments { display:flex; flex-wrap:wrap; gap:9px; margin:8px 4px }
 .attachments { max-height:124px; overflow:auto }
-.media>button,.file { font-size:13px; background:var(--panel); border:1px solid var(--line); border-radius:11px; max-width:100%; padding:7px 10px; overflow-wrap:anywhere; color:var(--accent-text) }
+.file { font-size:13px; background:var(--panel); border:1px solid var(--line); border-radius:11px; max-width:100%; padding:7px 10px; overflow-wrap:anywhere; color:var(--accent-text) }
 .file { padding:6px 4px 6px 9px; color:var(--ink) }
 .file img { object-fit:cover; width:38px; height:38px; border-radius:6px }
 .file b { max-width:160px; display:block; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.lightbox,.shade,.hd-overlay,.drop { position:fixed; inset:0; z-index:25; display:grid; place-items:center; background:#0e181c56 }
-.lightbox { background:#090b0dd9; cursor:zoom-out }
-.lightbox button { color:white; position:absolute; top:18px; right:18px; background:#282e30 }
-.lightbox img { max-width:91vw; max-height:88vh; border-radius:4px; cursor:default }
+.shade,.hd-overlay,.drop { position:fixed; inset:0; z-index:25; display:grid; place-items:center; background:#0e181c56 }
 .toast { z-index:49; position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--surface); padding:12px 19px; max-width:620px; overflow-wrap:anywhere; max-height:45vh; overflow:auto; box-shadow:var(--shade); border-radius:13px; cursor:pointer }
 .drop { pointer-events:none; inset:20px; background:color-mix(in srgb,var(--accent-soft) 94%,transparent); border:2px dashed var(--accent-text); border-radius:20px; color:var(--accent-text); font-size:20px; align-content:center; gap:15px }
 .drop svg { width:44px; height:44px }
@@ -237,3 +234,9 @@ label.hd-setting,.hd-setting input[type=checkbox] { cursor:pointer }
   .desktop .hs-sheet .hs-warning { color:var(--danger) }
   .agent.codex,.agent.claude,.agent.agy { background:var(--hover); color:var(--accent-text) }
 }
+
+.terminal-tools { grid-area:3/1/4/-1; background:#101619; padding:7px 12px; display:flex; gap:6px; border-top:1px solid #273337 }
+.terminal-tools button { background:#233034; color:#e1e8eb; font-size:13px }
+.terminal-tools button:enabled:hover { background:#354649 }
+.terminal-tools button:nth-child(4) { margin-left:auto }
+.hd-term .xterm { height:100% }

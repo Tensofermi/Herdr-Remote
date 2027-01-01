@@ -337,3 +337,17 @@ pub(crate) async fn herdr_upload(
 ) -> Result<String, String> {
     state.inner().upload(gen, data).await
 }
+
+#[tauri::command]
+pub(crate) async fn herdr_preview_file(
+    state: State<'_, Arc<Sessions>>,
+    gen: u64,
+    pane_id: String,
+    terminal_id: String,
+    path: String,
+) -> Result<String, String> {
+    state
+        .inner()
+        .preview_file(gen, pane_id, terminal_id, path)
+        .await
+}

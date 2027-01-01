@@ -1,4 +1,4 @@
-"""Desktop-only, one transfer per SSH stdin. No persistent process or script."""
+"""One transfer per SSH stdin. No persistent process or script."""
 import contextlib
 import json
 import os
@@ -15,6 +15,13 @@ UPLOADS = ".herdr-uploads"
 OLD_IMAGES = ".claudedeck-images"
 MAX_FILE = 20 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
+MAX_HTML = 2 * 1024 * 1024
+HTML = (".htm", ".html")
+
+
+class TooLarge(ValueError):
+    pass
+
 SAFE_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}"
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -75,7 +82,7 @@ def upload(name, size, source):
     return (HOME + "/" + UPLOADS + "/" + basename).encode("ascii")
 
 
-def project_roots():
+def project_roots(pane, terminal):
     """Read cwd metadata from the current user's existing Herdr daemon only."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(5)
@@ -86,15 +93,17 @@ def project_roots():
         with conn.makefile("rb") as stream:
             reply = json.loads(stream.readline(8 * 1024 * 1024))
     require(reply.get("id") == "preview")
-    return {p.get("foreground_cwd") for p in reply["result"]["snapshot"]["panes"]}
+    require(isinstance(pane, str) and pane and isinstance(terminal, str) and terminal)
+    return {p.get("foreground_cwd") for p in reply["result"]["snapshot"]["panes"]
+            if p.get("pane_id") == pane and p.get("terminal_id") == terminal}
 
 
-def image_parts(path):
+def image_parts(path, pane=None, terminal=None):
     require(path.startswith(HOME + "/") and len(path.encode()) <= 4096)
     require("\\" not in path and all(c.isprintable() for c in path))
     parts = path[len(HOME) + 1:].split("/")
     require(len(parts) >= 2 and all(parts))
-    require(parts[-1].lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp")))
+    require(parts[-1].lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp") + HTML))
     if parts[0] == UPLOADS:
         require(len(parts) == 2 and re.fullmatch(r"[A-Za-z0-9]{12}-" + SAFE_NAME, parts[1]))
     elif parts[0] == OLD_IMAGES:
@@ -102,7 +111,8 @@ def image_parts(path):
     else:
         require(all(not p.startswith(".") for p in parts))
         # A pane at HOME never grants access to the entire home directory.
-        roots = project_roots()
+        require(pane and terminal)
+        roots = project_roots(pane, terminal)
         require(any(HOME + "/" + "/".join(parts[:i]) in roots for i in range(1, len(parts))))
     return parts
 
@@ -122,18 +132,25 @@ def is_image(name, data):
             and data[8:16] in (b"WEBPVP8 ", b"WEBPVP8L", b"WEBPVP8X"))
 
 
-def preview(path):
-    parts = image_parts(path)
+def preview(path, pane, terminal):
+    parts = image_parts(path, pane, terminal)
+    html = parts[-1].lower().endswith(HTML)
+    limit = MAX_HTML if html else MAX_IMAGE
     with directory(parts[:-1]) as root:
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY,
                      dir_fd=root)
         with os.fdopen(fd, "rb") as source:
             info = os.fstat(fd)
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
-                    and info.st_nlink == 1 and 0 < info.st_size <= MAX_IMAGE)
+                    and info.st_nlink == 1 and info.st_size > 0)
+            if info.st_size > limit:
+                raise TooLarge()
             data = source.read(info.st_size + 1)
             require(len(data) == info.st_size and os.fstat(fd).st_mtime_ns == info.st_mtime_ns)
-    require(is_image(parts[-1], data))
+    if html:
+        require(b"\0" not in data and "<" in data.decode("utf-8"))
+    else:
+        require(is_image(parts[-1], data))
     return data
 
 
@@ -144,7 +161,7 @@ def transfer(source):
     if req["op"] == "upload":
         return upload(req["name"], req["size"], source)
     require(req["op"] == "preview" and not source.read(1))
-    return preview(req["path"])
+    return preview(req["path"], req["pane"], req["terminal"])
 
 
 def fail(code, message):
@@ -158,7 +175,9 @@ if __name__ == "__main__":
         fail("attachment_missing", "请确认附件、目录和 Herdr 服务仍然可用")
     except PermissionError:
         fail("attachment_permission", "附件操作被拒绝，请核对文件和目录权限")
+    except TooLarge:
+        fail("attachment_large", "附件过大，图片上限 8 MiB，HTML 上限 2 MiB")
     except ValueError:
-        fail("attachment_invalid", "附件操作失败，请检查文件、目录权限、图片格式和大小")
+        fail("attachment_invalid", "附件不可用，请检查当前项目目录、文件权限或格式")
     except Exception:
-        fail("attachment_failed", "附件操作失败，请检查文件、目录权限、图片格式和大小")
+        fail("attachment_failed", "附件不可用，请检查当前项目目录、文件权限或格式")

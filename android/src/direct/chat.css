@@ -125,5 +125,3 @@ html:has(.hd-root) { overscroll-behavior-x:none; }
   .hd-chat .hd-compose { margin:2px auto 4px; padding:2px 5px; }
   .hd-search { margin:2px 4px 6px; }
 }
-.hd-raw-id { color:#b4c5c3; font:12px monospace; max-width:24vw; overflow:hidden; text-overflow:ellipsis; }
-@media(max-width:360px) { .hd-raw-id { display:none; } }

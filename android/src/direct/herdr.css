@@ -102,7 +102,7 @@
   .hd-compose { padding:3px 6px; }
 }
 @media (max-height:290px) {
-  .hd-keys { display:none; }
+  .hd-chat .hd-keys { display:none; }
   .hd-compose textarea { max-height:66px; }
   .hd-photos img { height:30px; width:30px; }
   .hd-photos { padding:0 8px; }

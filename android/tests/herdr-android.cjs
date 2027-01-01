@@ -58,6 +58,7 @@ const harnesses = [
 }))
 for(const h of harnesses)panes.find(p=>p.pane_id===h.sessions[2].paneId).sessionId=h.sessions[2].id
 function bridge({photoPath,model,panes,harnesses}) {
+  if(self!==top)return
   const pub='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH test-android'
   const callbacks=new Map(), listeners = new Map()
   let serial = 10
@@ -119,6 +120,7 @@ function bridge({photoPath,model,panes,harnesses}) {
     copyPublicKey:()=>state.copy=sessionStorage.mockPub===pub,
     voice:token=>setTimeout(()=>window.__herdrVoice('语音追加内容','',token),25),
     appSettings:()=>{state.settingsOpened=true},
+    savePreview:(name,url)=>{state.saved={name,url};return true},
     pickImages:token=>setTimeout(()=>{
       const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;
       window.__herdrPhoto(canvas.toDataURL('image/jpeg').split(',')[1],'',token)
@@ -282,6 +284,11 @@ function bridge({photoPath,model,panes,harnesses}) {
           }
           return reply(cmd,undefined)
         }
+        case 'herdr_preview_file':
+          if(gen!==state.gen||args.path!=='/srv/demo/demo/chart.png'||!panes.some(p=>p.pane_id===paneId&&p.terminal_id===terminalId))
+            fail('invalid file request')
+          state.preview=args.path
+          return document.createElement('canvas').toDataURL()
         case 'herdr_history': {
           const {limit,outline,around,before,after}=args
           const modes=['around','before','after'].filter(key=>args[key]!=null)
@@ -744,6 +751,52 @@ async function lifecycle({page,drawer,feed,role,tap,show,read,ok,shot,view}) {
   ok('launch rejection, lost acknowledgment, reconnect without replay or raw terminal input')
 }
 
+async function outputs({page,drawer,feed,role,tap,show,read,ok,select,input,shot}){
+  await page.reload({waitUntil:'domcontentloaded'})
+  await tap('连接默认会话')
+  await drawer.waitFor()
+  await page.evaluate(()=>testFixtures.history.get('w4:pQ').push({role:'assistant',
+    text:'本周有三个重点。先看分组结果，再确认细节。\n\n![报告图片](./chart.png)\n\n```html\n<style>details[open]{padding:13px}</style><details><summary>展开结果</summary>73%</details>\n```'}))
+  await select(codex)
+  await input.fill('我的草稿')
+  await tap('选择图片')
+  await show('移除图片 1')
+  const line=feed.getByText('本周有三个重点。',{exact:false})
+  await line.scrollIntoViewIfNeeded()
+  await line.evaluate(el=>{
+    const range=document.createRange()
+    range.setStart(el.firstChild,0)
+    range.setEnd(el.firstChild,8)
+    getSelection().removeAllRanges()
+    getSelection().addRange(range)
+  })
+  await show('引用')
+  await shot('quote')
+  await tap('引用')
+  assert.equal(await input.inputValue(),'我的草稿\n> 本周有三个重点。\n\n')
+  assert(await role('移除图片 1').isVisible())
+  await shot('draft-quote')
+  await tap('撤销引用')
+  assert.equal(await input.inputValue(),'我的草稿')
+  assert.equal((await read()).preview,undefined)
+  await tap('预览图片 chart.png')
+  await tap('放大图片')
+  await tap('保存到本地')
+  assert.equal((await read()).saved.name,'chart.png')
+  await tap('关闭预览')
+  await tap('预览网页 片段 1.html')
+  const frame=page.frameLocator('iframe')
+  await frame.locator('summary').tap()
+  await frame.getByText('73%').waitFor()
+  assert.equal(await frame.locator('details').evaluate(el=>getComputedStyle(el).paddingTop),'13px')
+  await shot('offline-report')
+  assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
+  await page.locator('dialog').waitFor({state:'detached'})
+  assert.equal((await read()).sends.length+(await read()).writes.length,0)
+  assert.deepEqual((await read()).errors,[])
+  ok('selected text, undo, image preview and save, offline interactive HTML and Android back')
+}
+
 async function directTerminal({page,drawer,feed,role,tap,show,read,ok,select,input,shot}) {
   await page.reload({waitUntil:'domcontentloaded'})
   await tap('连接默认会话')
@@ -834,6 +887,9 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   assert.equal(await feed.locator('.hd-snapshot').count(),0)
   await shot('identity-refresh')
   await tap('切换到终端')
+  await show('打开 Herdr 终端')
+  await page.evaluate(()=>window.__herdrBack())
+  await page.locator('.hd-rechecking').tap()
   await page.locator('.hd-readonly pre').filter({hasText:'备用面板 w4:pQ'}).waitFor()
   await shot('readonly-terminal')
   await page.evaluate(p=>Object.assign(testFixtures.panes[0],p,{focused:false,agent_status:'blocked'}),codex)
@@ -851,6 +907,13 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   await tap('等待确认，打开终端查看')
   await show('终端键盘')
   assert.deepEqual((await read()).focus.map(t=>t.binding),[codex.binding])
+  await page.evaluate(()=>window.testData('Continue? [y/n]'))
+  await tap('下')
+  await tap('回车')
+  await tap('Esc')
+  await page.waitForFunction(()=>testState.writes.length===3)
+  assert.deepEqual((await read()).writes.map(w=>w.data),['\x1b[B','\r','\x1b'])
+  await shot('answer-options')
   assert.equal(await input.inputValue(),'')
   await tap('返回对话')
   assert.equal(await input.inputValue(),'只属于这条对话')
@@ -936,8 +999,7 @@ async function races({page,drawer,feed,role,tap,show,read,ok,select,input}) {
   await tap('切换到终端')
   await show('返回对话')
   await input.fill('仅发给 w4:pE')
-  await tap('选择图片')
-  await show('移除图片 1')
+  assert.equal(await role('选择图片').count(),0,'full terminal never uploads to an inferred target')
   await tap('返回对话')
   await select(agy3)
   await tap('切换到终端')
@@ -2007,7 +2069,12 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
   process.chdir(client)
   console.log('Screenshots and results:',outDir)
   const vite = await import('vite')
-  const bind={host:'127.0.0.1',port:0,strictPort:true,hmr:false}
+  // Block workers without injecting a serviceWorker shim into sandboxed frames.
+  const {security}=require('../src-tauri/tauri.conf.json').app
+  assert(security.dangerousDisableAssetCspModification.includes('style-src'))
+  const policy=prod?security.csp:security.devCsp
+  const headers={'Content-Security-Policy':Object.entries(policy).map(([key,value])=>key+' '+value).join('; ')}
+  const bind={headers,host:'127.0.0.1',port:0,strictPort:true,hmr:false}
   const server=prod?await vite.preview({root:client,preview:bind,logLevel:'warn'}):await vite.createServer({root:client,server:bind,logLevel:'warn'})
   let browser,page
   const errors=[], external=[], failures=[], passes=[], widths=[]
@@ -2015,7 +2082,7 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     if(!prod)await server.listen()
     const addr='http://127.0.0.1:'+server.httpServer.address().port
     browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined,headless:true,args:['--disable-background-networking','--no-first-run','--disable-default-apps','--disable-extensions','--disable-sync','--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']})
-    const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true,serviceWorkers:'block',locale:'zh-CN',userAgent:'Mozilla/5.0 (Linux; Android 16; Test Phone; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/139.0.0.0 Mobile Safari/537.36'})
+    const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true,locale:'zh-CN',userAgent:'Mozilla/5.0 (Linux; Android 16; Test Phone; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/139.0.0.0 Mobile Safari/537.36'})
     await context.route('**/*',r=>{
       const u=new URL(r.request().url()); if(u.origin===addr||u.protocol==='data:'||u.protocol==='blob:')return r.continue()
       external.push(u.origin);return r.abort()
@@ -2389,6 +2456,7 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     ok('disconnect, resume saved mock key on reload, no retry on host mismatch')
     assert.deepEqual((await read()).errors,[])
     await lifecycle({page,drawer,feed,role,tap,show,read,ok,shot,view})
+    await outputs({page,drawer,feed,role,tap,show,read,ok,select,input,shot})
     await directTerminal({page,drawer,feed,role,tap,show,read,ok,select,input,shot})
     await identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,input,shot})
     await races({page,drawer,feed,role,tap,show,read,ok,select,input})

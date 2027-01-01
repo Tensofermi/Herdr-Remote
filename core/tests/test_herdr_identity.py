@@ -68,6 +68,7 @@ class IdentityTests(unittest.TestCase):
     def transcript(self, sid):
         project = self.i.CLAUDE / "projects" / str(self.cwd).replace("/", "-")
         self.write(project / (sid + ".jsonl"), dict(sessionId=sid, type="user", cwd=str(self.cwd),
+                                                    timestamp="2026-01-01T00:00:00.123Z",
                                                     message=dict(role="user", content="msg-" + sid[0])))
 
     def listed(self):
@@ -88,7 +89,23 @@ class IdentityTests(unittest.TestCase):
         os.utime(path, ns=(0, 1_800_000_000_123_456_789))
         bound = self.current()
         row = self.listed()
-        self.assertEqual(row["updatedAt"], 1_800_000_000_123)
+        self.assertEqual(row["updatedAt"], 1_767_225_600_123)
+        with path.open("a") as f:
+            for extra in (dict(type="summary"), dict(type="user", toolUseResult={}),
+                          dict(type="assistant", isSidechain=True), dict(type="user", isMeta=True)):
+                f.write(json.dumps(dict(extra, sessionId=A, timestamp="2026-01-02T00:00:00Z",
+                                        message=dict(role=extra["type"], content="ignored"))) + "\n")
+        self.assertEqual(self.listed()["updatedAt"], row["updatedAt"])
+        with path.open("a") as f:
+            f.write(json.dumps(dict(sessionId=A, type="assistant", timestamp="2026-01-01T01:00:03+01:00",
+                                    message=dict(role="assistant", content="reply"))) + "\n")
+        self.assertEqual(self.listed()["updatedAt"], 1_767_225_603_000)
+        # A multi-megabyte tool result should not demote an active conversation.
+        with path.open("a") as f:
+            f.write(json.dumps(dict(sessionId=A, type="user", timestamp="2026-01-02T00:00:00Z",
+                                    message=dict(role="user", content=[dict(
+                                        type="tool_result", content="x" * (3 * 1024 * 1024))]))) + "\n")
+        self.assertEqual(self.listed()["updatedAt"], 1_767_225_603_000)
         self.assertEqual(row["binding"], bound["binding"])
         self.assertNotIn("updatedAt", bound)
         target = path.rename(self.home / "other")
@@ -105,23 +122,45 @@ class IdentityTests(unittest.TestCase):
         self.configure("agy", "Gemini")
         for index, sid in enumerate((A, B)):
             path = self.i.Agy.transcript(self.i.AGY, sid)
-            self.write(path, {})
+            self.write(path, dict(source="USER_EXPLICIT", type="USER_INPUT", status="DONE",
+                                  created_at=f"2026-01-01T00:00:0{index}Z",
+                                  content="<USER_REQUEST>question</USER_REQUEST>"))
             os.utime(path, ns=(0, 1_800_000_000_123_000_000 + index * 1_000_000))
         folder = self.i.AGY / "presence"
         folder.mkdir()
         with (folder / (A + ".lock")).open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertEqual(self.listed()["updatedAt"], 1_800_000_000_123)
+            self.assertEqual(self.listed()["updatedAt"], 1_767_225_600_000)
+            path = self.i.Agy.transcript(self.i.AGY, A)
+            with path.open("a") as f:
+                for status, content in (("DONE", "answer"), ("RUNNING", "pending"), ("DONE", "")):
+                    f.write(json.dumps(dict(source="MODEL", type="PLANNER_RESPONSE", status=status,
+                                            created_at="2026-01-01T00:00:0" + ("2" if content == "answer" else "3") + "Z",
+                                            content=content)) + "\n")
+                f.write('{"created_at":"2026-01-03T00:00:00Z"')
+            self.assertEqual(self.listed()["updatedAt"], 1_767_225_602_000)
         self.assertNotIn("updatedAt", self.listed())
 
-    def test_codex_update_tracks_confirmed_rollout_only_without_reopening_state(self):
+    def test_codex_update_tracks_public_message_rows_of_confirmed_thread(self):
         self.make_codex()
         log = self.i.CODEX / "sessions" / ("rollout-" + A + ".jsonl")
         os.utime(log, ns=(0, 1_800_000_000_123_000_000))
-        with mock.patch.object(self.i, "database", wraps=self.i.database) as database:
-            row = self.listed()
-            database.assert_called_once_with(self.i.CODEX / "state_5.sqlite")
-        self.assertEqual(row["updatedAt"], 1_800_000_000_123)
+        self.assertNotIn("updatedAt", self.listed())  # no clock column on older schemas
+        with contextlib.closing(sqlite3.connect(self.i.CODEX / "thread_history_1.sqlite")) as db:
+            db.execute("ALTER TABLE thread_items ADD COLUMN created_at_ms INTEGER")
+            db.execute("UPDATE thread_items SET created_at_ms=1000")
+            db.execute("UPDATE thread_items SET created_at_ms=5000 WHERE thread_id=?", (B,))
+            db.commit()
+            with mock.patch.object(self.i, "database", wraps=self.i.database) as database:
+                row = self.listed()
+                self.assertEqual(database.call_count, 2)
+            self.assertEqual(row["updatedAt"], 1000)
+            for index, (kind, expected) in enumerate((("commandExecution", 1000), ("userMessage", 3000),
+                                                       ("agentMessage", 4000), ("fileChange", 4000)), 2):
+                db.execute("INSERT INTO thread_items VALUES (?,?,?,?,?)", (A, kind, "{}", index, index*1000))
+                db.commit()
+                os.utime(log)
+                self.assertEqual(self.listed()["updatedAt"], expected)
         self.assertNotIn("rollout", json.dumps(row))
         self.i.visible_matches.return_value = {A, B}
         self.assertNotIn("updatedAt", self.listed())

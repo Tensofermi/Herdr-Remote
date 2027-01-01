@@ -1,10 +1,13 @@
 import { ConversationChanges, isNewCommand } from './newConversation';
 import { kinds, launchers } from './profiles';
 import { readWarning } from './readWarnings';
-import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
-import { Markdown } from '../components/Markdown';
+import { Answer, Viewer } from './Artifacts';
+import type { Artifact } from './artifactPaths';
+import { QuoteMenu } from './Quote';
+import { SessionDialog } from './SessionDialog';
 import { copyText } from '../lib/clipboard';
 import { QuotaButton } from './Quota';
 import { SessionNames, panelKey, localNote } from './SessionNames';
@@ -20,7 +23,6 @@ import {
   combine, joinParts, mergeLatest, mergePrefetch, missingQuestion, pageCursor, planPrefetch,
   samePage, sameTurn, type Mode,
 } from './historyPages';
-import { readable } from './content';
 import { Outline } from './Outline';
 import type { SizeProps } from './FontSize';
 import { LiveOutput } from './LiveOutput';
@@ -82,9 +84,38 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
       {...row,binding:undefined,can_close:false,identityReason:p.firstPrompt?'正在核对新对话':'正在等待新对话'}:row));
     void refresh();
   }
+  const current=list.find(p=>selectedPane(p,selected));
+  const waiting=!!current&&awaitingIdentity(current);
+  const [manual,setManual]=useState(0);
+  const [locating,setLocating]=useState(0);
+  const locatingNow=!!gen&&locating===gen;
+  // Both entries use the same interactive PTY. Only the conversation shortcut
+  // moves focus, once, and only after an explicit click on a verified target.
+  async function openTerminal(){
+    if(!isCurrent()||locatingNow)return;
+    if(!current){enterDirect();return}
+    if(waiting||current.firstPrompt){setManual(gen);return}
+    setLocating(gen);
+    try {
+      const args=target(gen,current);
+      await invoke('herdr_focus',args);
+      if(!isCurrent())return;
+      await invoke('herdr_check',{...args,focused:true});
+      if(!isCurrent())return;
+      if(last.current===selected)enterDirect();
+      else setManual(gen);
+    }catch{
+      if(isCurrent())setManual(gen);
+    }finally{if(isCurrent())setLocating(0)}
+  }
+  const terminalDialog=gen!==0&&manual===gen&&<SessionDialog label="手动选择终端" close={()=>setManual(0)}>
+    <strong>无法定位当前会话</strong>
+    <p>可以打开 Herdr 当前画面，手动切换面板。请先确认目标，按键会发到屏幕上选中的面板。</p>
+    <footer><button onClick={()=>setManual(0)}>取消</button><button onClick={enterDirect}>打开 Herdr 终端</button></footer>
+  </SessionDialog>;
   function enterDirect(){
     if(!isCurrent())return;
-    changes.current.cancel();preview('');setDrawer(false);setDirectGen(gen);
+    setManual(0);changes.current.cancel();preview('');setDrawer(false);setDirectGen(gen);
   }
   function leaveDirect(){ setDirectGen(0); }
   function choose(p: Pane) {
@@ -204,8 +235,6 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
     },Math.max(0,next-Date.now()));
     return ()=>clearTimeout(timer);
   },[list]);
-  const current=list.find(p=>selectedPane(p,selected));
-  const waiting=!!current&&awaitingIdentity(current);
   const previewing=waiting&&previewFor===identity(current);
   useEffect(()=>{if(!previewing&&previewFor)preview('')},[previewing,previewFor]);
   useEffect(()=>{
@@ -219,7 +248,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
   // Reading a local note from storage doesn't invalidate the parent title.
   const localChanged=()=>setList(rows=>rows.slice());
-  return { gen, list, isCurrent, current, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect,
+  return { gen, list, isCurrent, current, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect, openTerminal, terminalDialog, locatingNow,
     choose, error, loading, refresh, drawer, setDrawer, localChanged, afterSend, launch, setLaunch, openNew, returnToPrevious };
 }
 type Agents = ReturnType<typeof useAgents>;
@@ -407,14 +436,12 @@ function restore(node:HTMLElement,last:Anchor,resize=false){
   node.scrollTop+=row.getBoundingClientRect().top-node.getBoundingClientRect().top-last.top*ratio+added;
 }
 
-type Media = ComponentType<{text:string}>;
-const Message = memo(function Message({role,text,id,part,media:MediaView}:{role:Turn['role'];text:string;id:string;part?:string;media?:Media}) {
+const Message = memo(function Message({role,text,id,part,cwd,open}:{role:Turn['role'];text:string;id:string;part?:string;cwd?:string|null;open:(file:Artifact)=>void}) {
   const [copied,setCopied]=useState(false);
   if(role==='activity')return <div className="hd-activity" data-turn={id}>{text}</div>;
   return <article className={'hd-message '+role} data-turn={id} data-part={part}>
     {role==='user' ? <div>{text}</div> : <>
-      <Markdown text={readable(text)}/>
-      {MediaView && <MediaView text={text}/>}
+      <Answer text={text} cwd={cwd} open={open}/>
       <div className="hd-reply-actions">
         <button aria-label="复制回复" className="hd-copy-answer" onClick={async()=>{
           if(await copyText(text)){setCopied(true);setTimeout(()=>setCopied(false),1400);}
@@ -439,12 +466,14 @@ export function useScrollAfterSend(){
   return {enabled,control};
 }
 
-export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSend,openTerminal,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,media,previewing}:{
-  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;openNew:()=>void;returnToPrevious:()=>void;
+export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,scrollAfterSend,openTerminal,togglePreview,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,quote,previewing}:{
+  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;togglePreview:()=>void;openNew:()=>void;returnToPrevious:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
-  media?:Media;readingWidth?:string;
+  quote:(text:string)=>void;readingWidth?:string;
 }) {
   const el=useRef<HTMLDivElement>(null);
+  const [file,openFile]=useState<Artifact>();
+  const paused=background||!!file;
   const [result,setResult]=useState<Result>();
   const [warning,setWarning]=useState('');
   const [error,setError]=useState('');
@@ -798,7 +827,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
         {turns.map(({role,text,id,part,end})=><Fragment key={part?.id||id}>
           {part&&part.index>0&&<button className="hd-part-note" disabled={locked||!result?.more} onClick={()=>void request('before')}>
             长消息 · 从第 {part.index+1} 段开始，加载前段</button>}
-          <Message role={role} text={text} id={id} part={part?.id} media={media}/>
+          <Message role={role} text={text} id={id} part={part?.id} cwd={pane.cwd} open={openFile}/>
           {part&&end!==undefined&&end+1<part.count&&<button className="hd-part-note" disabled={locked||!result?.newer} onClick={()=>void request('after')}>
             长消息 · 已到第 {end+1} / {part.count} 段，加载后续分段</button>}
         </Fragment>)}
@@ -809,15 +838,17 @@ export function Timeline({gen,pane,bookmarks,refresh,paused,posted,scrollAfterSe
         {usable(pane)&&!!turns.length&&!result?.newer&&<LiveOutput gen={gen} pane={pane} paused={paused}/>}
       </div>
     </div>
+    {!paused&&!waiting&&usable(pane)&&<QuoteMenu feed={el} insert={quote}/>}
     {previewing?<LiveOutput gen={gen} pane={pane} paused={paused} screen/>:
     waiting?<div className="hd-recovery">
-      <button className="hd-rechecking" onClick={openTerminal}>{pane.identityReason||'正在自动核对会话'} · 查看只读终端</button>
+      <button className="hd-rechecking" onClick={togglePreview}>{pane.identityReason||'正在自动核对会话'} · 查看只读终端</button>
       {pane.previousConfirmed&&<button className="hd-another" onClick={returnToPrevious}>返回原对话</button>}
       {pane.agent&&<button className="hd-another" onClick={openNew}>另开 {name(pane)} 会话</button>}
     </div>:
     (away||result?.newer||news)&&<button className={'hd-latest'+(news?' has-new':'')} aria-label="回到最新" onClick={latest}>
       <ArrowDown size={22}/>{news&&<span>有新进展</span>}</button>}
   </div>
+  {file&&<Viewer file={file} source={target(gen,pane)} close={()=>openFile(undefined)}/>}
   {outline&&<Outline source={source} active={current} visible={turns.filter(t=>t.role==='user').map(t=>({id:t.part?.id||t.id,text:t.text}))}
     font={font} close={closeOutline} jump={jump} latest={latest}/>}
   </>;

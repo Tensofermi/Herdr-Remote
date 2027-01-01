@@ -9,7 +9,7 @@ export function UpdateTime({at}: {at:number}) {
   const stamp = date.toDateString() === new Date().toDateString()
     ? date.toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit',hour12:false})
     : (date.getMonth()+1)+'月'+date.getDate()+'日';
-  const full = '更新于 '+date.toLocaleString('zh-CN');
+  const full = '最近消息 '+date.toLocaleString('zh-CN');
   return <time dateTime={date.toISOString()} title={full} aria-label={full}>{stamp}</time>;
 }
 
@@ -28,7 +28,7 @@ export function ViewSwitch({projects, count, order, searching}: {
     <div className="hd-views" role="group" aria-label="会话视图">
       <button type="button" aria-pressed={grouped} aria-label="项目视图" title="按项目分组"
         onClick={()=>projects.view(true)}>项目</button>
-      <button type="button" aria-pressed={!grouped} aria-label="最近更新" title="按更新时间从新到旧排列"
+      <button type="button" aria-pressed={!grouped} aria-label="最近更新" title="按最近一次提问或回复的时间排列"
         onClick={()=>projects.view(false)}>最近</button>
     </div>
     {grouped && !searching ? <>
