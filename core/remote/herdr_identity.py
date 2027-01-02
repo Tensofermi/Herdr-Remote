@@ -572,7 +572,26 @@ def recent_lines(path, flags, max_bytes=None, require_newline=False):
                 right = left - 1
 
 
+# Only the persistent reader can reuse these times across calls. Never cache
+# ownership or a binding. The log must still pass regular() on each listing.
+MESSAGE_TIMES = {}
+
+
 def jsonl_message_time(agent, path, sid, cwd):
+    info = regular(path)
+    key = (agent, sid, cwd)
+    stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    saved = MESSAGE_TIMES.get(key)
+    if saved and saved[0] == stamp:
+        return saved[1]
+    updated = scan_message_time(agent, path, sid, cwd)
+    if len(MESSAGE_TIMES) >= 128 and key not in MESSAGE_TIMES:
+        del MESSAGE_TIMES[next(iter(MESSAGE_TIMES))]
+    MESSAGE_TIMES[key] = (stamp, updated)
+    return updated
+
+
+def scan_message_time(agent, path, sid, cwd):
     # Bound the cost of listing idle panes with large logs. A partial write,
     # tool result or metadata-only resume must never promote an old thread.
     for _, line in recent_lines(path, {}, 8 * 1024 * 1024, require_newline=True):
@@ -612,9 +631,12 @@ def jsonl_message_time(agent, path, sid, cwd):
         if isinstance(stamp, str):
             # Older Python accepts three or six fractional digits. AGY may emit nanoseconds.
             iso = re.sub(r"\.(\d+)(?=Z|[+-])", lambda m: "." + m[1][:6].ljust(6, "0"), stamp)
-            parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-            if parsed.tzinfo is not None:
-                return int(parsed.timestamp() * 1000)
+            try:
+                parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    return int(parsed.timestamp() * 1000)
+            except (ValueError, OverflowError, OSError):
+                pass
         return None
 
 

@@ -30,6 +30,7 @@ class StatusWatch:
         self.peer = None
         self.tail = b""
         self.checked = 0
+        self.message_times = {}  # Display metadata only, scoped to this SSH reader.
 
     def close(self):
         if self.sock:
@@ -134,6 +135,7 @@ def dispatch(programs, request, watch):
     scope = {"__name__": "herdr_" + operation, "identity": library}
     exec(programs[operation], scope)
     if operation == "panes":
+        library["MESSAGE_TIMES"] = watch.message_times
         if "workDirs" in request:
             library["set_work_dirs"](request["workDirs"])
         reply = scope["panes"](args[0])

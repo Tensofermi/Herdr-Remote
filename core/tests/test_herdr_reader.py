@@ -50,6 +50,19 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(replies, [("+1", {"checks": 1}), ("+2", {"args": ["中\n文", "outline"]}),
                                    ("+3", {"checks": 1})])
 
+    def test_message_times_are_local_to_one_reader(self):
+        program = """
+def panes(device):
+    cache = identity['MESSAGE_TIMES']
+    count = cache.get('test', 0) + 1
+    cache['test'] = count
+    return {'checks':count}
+"""
+        with patch.dict(sources, panes=program):
+            for _ in range(2):
+                self.assertEqual(self.exchange([("panes", [device])] * 2),
+                                 [("+1", {"checks": 1}), ("+2", {"checks": 2})])
+
     def test_errors_are_isolated_and_never_execute_an_operation(self):
         replies = self.exchange([("launch", []), ("finish", []), ("panes", ["invalid"]),
                                  ("history", ["error"]), ("history", ["stale"]), ("panes", [device])])

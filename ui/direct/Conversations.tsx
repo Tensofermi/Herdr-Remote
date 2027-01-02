@@ -3,10 +3,10 @@ import { kinds, launchers } from './profiles';
 import { readWarning } from './readWarnings';
 import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { ArrowDown, Check, Copy, Quote, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Answer, Viewer } from './Artifacts';
 import type { Artifact } from './artifactPaths';
-import { QuoteMenu } from './Quote';
+import { QuoteMenu, QuotePicker } from './Quote';
 import { SessionDialog } from './SessionDialog';
 import { copyText } from '../lib/clipboard';
 import { QuotaButton } from './Quota';
@@ -436,7 +436,7 @@ function restore(node:HTMLElement,last:Anchor,resize=false){
   node.scrollTop+=row.getBoundingClientRect().top-node.getBoundingClientRect().top-last.top*ratio+added;
 }
 
-const Message = memo(function Message({role,text,id,part,cwd,open}:{role:Turn['role'];text:string;id:string;part?:string;cwd?:string|null;open:(file:Artifact)=>void}) {
+const Message = memo(function Message({role,text,id,part,cwd,open,pick}:{role:Turn['role'];text:string;id:string;part?:string;cwd?:string|null;open:(file:Artifact)=>void;pick?:(text:string)=>void}) {
   const [copied,setCopied]=useState(false);
   if(role==='activity')return <div className="hd-activity" data-turn={id}>{text}</div>;
   return <article className={'hd-message '+role} data-turn={id} data-part={part}>
@@ -446,6 +446,7 @@ const Message = memo(function Message({role,text,id,part,cwd,open}:{role:Turn['r
         <button aria-label="复制回复" className="hd-copy-answer" onClick={async()=>{
           if(await copyText(text)){setCopied(true);setTimeout(()=>setCopied(false),1400);}
         }}>{copied?<Check size={16}/>:<Copy size={16}/>}</button>
+        {pick&&<button type="button" aria-label="选段引用" title="选段引用" onClick={()=>pick(text)}><Quote size={16}/></button>}
         <SpeechButton/>
       </div>
     </>}
@@ -469,11 +470,12 @@ export function useScrollAfterSend(){
 export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,scrollAfterSend,openTerminal,togglePreview,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,quote,previewing}:{
   gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;togglePreview:()=>void;openNew:()=>void;returnToPrevious:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
-  quote:(text:string)=>void;readingWidth?:string;
+  quote:(text:string)=>boolean;readingWidth?:string;
 }) {
   const el=useRef<HTMLDivElement>(null);
   const [file,openFile]=useState<Artifact>();
-  const paused=background||!!file;
+  const [quoteText,pickQuote]=useState('');
+  const paused=background||!!file||!!quoteText;
   const [result,setResult]=useState<Result>();
   const [warning,setWarning]=useState('');
   const [error,setError]=useState('');
@@ -498,6 +500,8 @@ export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,sc
   const lastTail=useRef<Turn|string>();
   const shown=useRef<Result>();
   const waiting=awaitingIdentity(pane);
+  const canQuote=!background&&!waiting&&usable(pane);
+  useEffect(()=>{if(!canQuote)pickQuote('')},[canQuote]);
   const frozen=waiting&&(previewing||!!result?.messages.length);
   useEffect(()=>{ if(paused||frozen) stopSpeech(); },[paused,frozen]);
   useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
@@ -827,7 +831,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,sc
         {turns.map(({role,text,id,part,end})=><Fragment key={part?.id||id}>
           {part&&part.index>0&&<button className="hd-part-note" disabled={locked||!result?.more} onClick={()=>void request('before')}>
             长消息 · 从第 {part.index+1} 段开始，加载前段</button>}
-          <Message role={role} text={text} id={id} part={part?.id} cwd={pane.cwd} open={openFile}/>
+          <Message role={role} text={text} id={id} part={part?.id} cwd={pane.cwd} open={openFile} pick={canQuote?pickQuote:undefined}/>
           {part&&end!==undefined&&end+1<part.count&&<button className="hd-part-note" disabled={locked||!result?.newer} onClick={()=>void request('after')}>
             长消息 · 已到第 {end+1} / {part.count} 段，加载后续分段</button>}
         </Fragment>)}
@@ -848,6 +852,7 @@ export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,sc
     (away||result?.newer||news)&&<button className={'hd-latest'+(news?' has-new':'')} aria-label="回到最新" onClick={latest}>
       <ArrowDown size={22}/>{news&&<span>有新进展</span>}</button>}
   </div>
+  {canQuote&&quoteText&&<QuotePicker text={quoteText} insert={quote} close={()=>pickQuote('')}/>}
   {file&&<Viewer file={file} source={target(gen,pane)} close={()=>openFile(undefined)}/>}
   {outline&&<Outline source={source} active={current} visible={turns.filter(t=>t.role==='user').map(t=>({id:t.part?.id||t.id,text:t.text}))}
     font={font} close={closeOutline} jump={jump} latest={latest}/>}

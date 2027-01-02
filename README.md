@@ -6,9 +6,9 @@ Herdr Remote 让你在电脑和手机上接着使用同一个 Herdr 会话。在
 
 | 客户端 | 当前版本 | 入口 |
 | --- | --- | --- |
-| Windows x64 · Herdr Remote | 0.7.8 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
-| macOS 13.3+ · Apple 芯片和 Intel | 0.7.8 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
-| Android ARM64 · Herdr Remote | 0.7.8 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
+| Windows x64 · Herdr Remote | 0.7.9 | [登录、传文件与预览](docs/desktop.md) · [Windows 构建](.github/workflows/desktop.yml) |
+| macOS 13.3+ · Apple 芯片和 Intel | 0.7.9 | [安装与使用](docs/desktop.md) · [通用 DMG 构建](.github/workflows/macos.yml) |
+| Android ARM64 · Herdr Remote | 0.7.9 | [安装与使用](docs/android.md) · [手机构建](.github/workflows/android-herdr.yml) |
 
 [空白服务器与新用户配置](docs/server-setup.md) · [从源码构建](#打包与升级) · [跨设备验收清单](docs/verification.md#实机验收矩阵) · [功能需求](https://github.com/Tensofermi/Herdr-Remote/issues)
 
@@ -111,7 +111,7 @@ Windows 和 macOS 可以在「设置 → 阅读宽度」中把对话调到可用
 
 ### 引用回复和查看文件
 
-用鼠标选中文字，或在手机上长按并拖动选区。点「引用」将选段逐行加上 `>`，追加到当前对话草稿末尾。已有草稿和附件都会保留。可以直接编辑，刚插入时也可点「撤销引用」。点「复制」只复制选中的部分。
+用鼠标选中文字，或在手机上长按并拖动选区。点「引用」将选段逐行加上 `>`，追加到当前对话草稿末尾。已有草稿和附件都会保留。可以直接编辑，刚插入时也可点「撤销引用」。点「复制」只复制选中的部分。也可以点回复下的「选段引用」按钮，按句或按行点选，再点「加入草稿」。
 
 让助手把结果存进当前项目，并在公开回复里写出文件路径。例如「请把图表保存为 `figures/result.png`，把说明做成单文件 `report.html`，在回复里附上这两个链接」。点文件卡片即可通过 SSH 读取、放大图片或预览网页，再点「保存」留一份到本机。也可直接预览回复里的 HTML 代码块。支持格式、目录和限制见[查看助手输出](docs/attachments.md#查看助手输出)。
 

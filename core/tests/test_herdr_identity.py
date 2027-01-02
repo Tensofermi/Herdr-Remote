@@ -80,6 +80,32 @@ class IdentityTests(unittest.TestCase):
         manager.checked_info = lambda pane: self.group
         return manager.panes("device")["result"]["panes"][0]
 
+    def test_recent_cache_reuses_only_unchanged_safe_transcripts(self):
+        self.configure("claude", "Claude")
+        self.register(A)
+        self.transcript(A)
+        path = self.i.Claude.project(self.home, self.cwd) / (A + ".jsonl")
+        with mock.patch.object(self.i, "scan_message_time", wraps=self.i.scan_message_time) as scan:
+            row = self.listed()
+            self.assertEqual(self.listed()["updatedAt"], row["updatedAt"])
+            self.assertEqual(scan.call_count, 1)
+            # Same size and mtime, different file. Neither the cached time nor
+            # the latest invalid timestamp may promote the session.
+            original = path.stat()
+            other = path.with_suffix(".other")
+            other.write_bytes(path.read_bytes().replace(b"2026-01-01", b"2026-77-01"))
+            os.utime(other, ns=(original.st_atime_ns, original.st_mtime_ns))
+            other.replace(path)
+            self.assertNotIn("updatedAt", self.listed())
+            self.assertEqual(self.listed()["binding"], row["binding"])
+            self.assertEqual(scan.call_count, 2)
+            self.transcript(A)
+            self.assertEqual(self.listed()["updatedAt"], row["updatedAt"])
+            self.assertEqual(scan.call_count, 3)
+            os.link(path, other)
+            self.assertNotIn("updatedAt", self.listed())
+            self.assertEqual(scan.call_count, 3)
+
     def test_claude_update_needs_a_bound_session_and_safe_log(self):
         self.configure("claude", "Custom Project")
         self.transcript(A)

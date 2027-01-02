@@ -17,7 +17,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CancellationException
@@ -29,6 +32,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.coroutines.resume
+
+// Retain the pending export across activity recreation, never in saved state
+// or on disk. No Activity, WebView or session credentials belong here.
+@Keep
+internal class PendingPreviewExport : ViewModel() {
+  var body: String? = null
+}
 
 /** Synchronous key operations run on WebView's bridge thread. Activity results
  * return only to the bundled Tauri origin. No gallery or microphone permission. */
@@ -206,29 +216,42 @@ internal class DirectBridge(private val activity: MainActivity) {
   // The system picker supplies the destination. No filesystem path comes
   // from the report, the SSH server or the WebView.
   private val exportParts = StringBuilder()
-  private var exporting: String? = null
+  private val pendingExport by lazy {
+    ViewModelProvider(activity)[PendingPreviewExport::class.java]
+  }
 
   private fun saveToast(message: String) {
     android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_SHORT).show()
   }
 
-  private val savePicker = activity.activityResultRegistry.register("export-$resultScope", activity,
+  private val savePicker = activity.activityResultRegistry.register("herdr-preview-export", activity,
     ActivityResultContracts.StartActivityForResult()) { result ->
-    val body = exporting ?: return@register
-    exporting = null
+    val body = pendingExport.body
+    pendingExport.body = null
+    if (result.resultCode != Activity.RESULT_OK) return@register
+    if (body == null) {
+      // The system delivered a result to a new process. Do not touch its URI.
+      saveToast("保存已中断，请重新打开文件预览并保存")
+      return@register
+    }
     val uri = result.data?.data
-    if (result.resultCode == Activity.RESULT_OK && uri != null && uri.scheme == "content") {
-      activity.lifecycleScope.launch {
-        try {
-          withContext(Dispatchers.IO) {
-            val data = android.util.Base64.decode(body, android.util.Base64.NO_WRAP)
-            val dest = activity.contentResolver.openOutputStream(uri, "wt") ?: error("save")
-            dest.use { it.write(data) }
-          }
-          saveToast("文件已保存")
-        } catch (e: CancellationException) { throw e }
-          catch (_: Exception) { saveToast("保存失败，请检查目标位置和剩余空间") }
-      }
+    if (uri == null || uri.scheme != "content") {
+      saveToast("无法使用这个保存位置")
+      return@register
+    }
+    val app = activity.applicationContext
+    pendingExport.viewModelScope.launch {
+      try {
+        withContext(Dispatchers.IO) {
+          val data = android.util.Base64.decode(body, android.util.Base64.NO_WRAP)
+          val dest = app.contentResolver.openOutputStream(uri, "wt") ?: error("save")
+          dest.use { it.write(data) }
+        }
+        android.widget.Toast.makeText(app, "文件已保存", android.widget.Toast.LENGTH_SHORT).show()
+      } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+          android.widget.Toast.makeText(app, "保存失败，请检查目标位置和剩余空间", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
   }
 
@@ -241,6 +264,7 @@ internal class DirectBridge(private val activity: MainActivity) {
     if (!last) return true
     val url = exportParts.toString()
     exportParts.setLength(0)
+    exportParts.trimToSize()
     val mime = url.substringBefore(';').removePrefix("data:")
     val ext = when (mime) {
       "image/jpeg" -> "jpg"
@@ -251,14 +275,18 @@ internal class DirectBridge(private val activity: MainActivity) {
       else -> return false
     }
     if (!url.startsWith("data:$mime;base64,")) return false
+    val data = url.substringAfter(',')
+    val size = data.length / 4 * 3 - data.takeLast(2).count { it == '=' }
+    val limit = (if (mime == "text/html") 2 else 8) * 1024 * 1024
+    if (data.length % 4 != 0 || size !in 1..limit) return false
     val label = name.substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_- " }.take(80)
     activity.runOnUiThread {
       if (view == null || activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-      if (exporting != null) {
+      if (pendingExport.body != null) {
         saveToast("请先完成上一次保存")
         return@runOnUiThread
       }
-      exporting = url.substringAfter(',')
+      pendingExport.body = data
       try {
         savePicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE)
@@ -266,7 +294,7 @@ internal class DirectBridge(private val activity: MainActivity) {
           putExtra(Intent.EXTRA_TITLE, "Herdr-$label.$ext")
         })
       } catch (_: Exception) {
-        exporting = null
+        pendingExport.body = null
         saveToast("无法打开文件保存位置")
       }
     }

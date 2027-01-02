@@ -226,6 +226,14 @@ pub fn save_preview(downloads: &std::path::Path, name: &str, url: &str) -> Resul
         }
         match options.open(&path) {
             Ok(mut file) => {
+                // Mark the original HTML as downloaded before writing its body.
+                // Removable drives may not support Windows alternate streams.
+                #[cfg(windows)]
+                if mime == "text/html" {
+                    let mut zone = path.as_os_str().to_owned();
+                    zone.push(":Zone.Identifier");
+                    let _ = std::fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n");
+                }
                 if file.write_all(&data).and_then(|_| file.sync_all()).is_ok() {
                     return Ok(filename);
                 }
