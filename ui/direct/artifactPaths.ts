@@ -7,13 +7,20 @@ export function resolveOutput(raw:string,cwd?:string|null){
   if(!raw||raw.length>4096)return;
   let path=raw.trim().replace(/^file:\/\/(?=\/)/i,'');
   try { path=decodeURIComponent(path); } catch { return; }
-  if(!/\.(png|jpe?g|gif|webp|html?)$/i.test(path)||/[\\?#:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(path))return;
+  if(!/\.(png|jpe?g|gif|webp|html?|pdf|txt|md|markdown)$/i.test(path)||/[\\?#:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(path))return;
   if(!path.startsWith('/')&&!path.startsWith('~/')){
     if(!cwd?.startsWith('/'))return;
     path=cwd.replace(/\/$/,'')+'/'+path.replace(/^\.\//,'');
   }
+  // An absolute home path may have several components. The SSH host
+  // enforces the exact home, upload name or current AGY session ID.
   const parts=path.split('/').slice(1);
-  if(parts.some((p,i)=>!p||p.startsWith('.')&&(i!==0||!['.herdr-uploads','.claudedeck-images'].includes(p))))return;
+  const hidden=parts.findIndex(p=>p.startsWith('.'));
+  if(hidden>=0){
+    const relative=parts.slice(hidden).join('/');
+    if(!/^(?:\.(?:herdr-uploads|claudedeck-images)\/[^/.][^/]*|\.gemini\/antigravity-cli\/brain\/[a-f\d-]{36}\/scratch\/[^/.][^/]*)$/i.test(relative))return;
+  }
+  if(parts.some(p=>!p))return;
   return path;
 }
 
@@ -50,7 +57,7 @@ export function outputs(text:string,cwd?:string|null){
     }
     // Consume entire links and code spans first. Never reinterpret part of an
     // HTTP URL as a local file. Space-containing names may be quoted.
-    const refs=/\]\(<?([^<>\n)]{1,4096})>?\)|`([^`\n]{1,4096})`|(?:^|[\s（(，。："'])((?:file:\/\/\/|~\/|\/|\.\/)?[^\s`<>"'()，。：、；！？|*]+?\.(?:png|jpe?g|gif|webp|html?))(?=$|[\s,.;，。：、；！？)）\]"'*>])/gi;
+    const refs=/\]\(<?([^<>\n)]{1,4096})>?\)|`([^`\n]{1,4096})`|(?:^|[\s（(，。："'])((?:file:\/\/\/|~\/|\/|\.\/)?[^\s`<>"'()，。：、；！？|*]+?\.(?:png|jpe?g|gif|webp|html?|pdf|txt|md|markdown))(?=$|[\s,.;，。：、；！？)）\]"'*>])/gi;
     for(const match of line.matchAll(refs)){
       const path=resolveOutput((match[1]||match[2]||match[3]).replace(/\s+"[^"]*"$/,''),cwd);
       if(!path||paths.has(path))continue;

@@ -35,3 +35,14 @@ test('inline content needs a closed HTML block, complete page or raster Markdown
   assert.equal(outputs(image(8*1024*1024),cwd).length,1);
   assert.deepEqual(outputs(image(8*1024*1024+1),cwd),[]);
 });
+
+test('server document links, including scoped Gemini and upload paths',()=>{
+  const scratch='/srv/demo/.gemini/antigravity-cli/brain/12345678-1234-4321-8abc-000000000002/scratch/guide.pdf';
+  const upload='/srv/demo/.herdr-uploads/ABCabc123456-proof.md';
+  const links='[PDF](file://'+scratch+') [Notes](file://'+upload+') ./check.txt';
+  assert.deepEqual(outputs(links,cwd).map(f=>f.path),[scratch,upload,cwd+'/check.txt']);
+  for(const bad of [scratch.replace('scratch','logs'),scratch.replace('scratch/','scratch/../'),
+      '/home/demo/.ssh/private.txt','https://example.org/test.pdf','file://host/test.pdf']){
+    assert.equal(resolveOutput(bad,cwd),undefined);
+  }
+});

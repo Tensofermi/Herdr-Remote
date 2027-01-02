@@ -191,7 +191,9 @@ module.exports = function install({system,blocked,blank}) {
         return JSON.stringify(state.ask?.paneId===a.target.paneId?state.ask:null)
       case 'herdr_answer':
         if(!state.ask||state.ask.paneId!==a.target.paneId||state.ask.token!==a.token)throw Error('question_changed')
-        if(Number.isInteger(a.value)){state.ask.selected=a.value;state.ask.token='c'.repeat(64)}
+        if(a.value==='open'&&state.ask.mode==='queued'){
+          Object.assign(state.ask,{mode:'expanded',selected:0,token:'b'.repeat(64),options:[...state.ask.options,'Other']})
+        }else if(Number.isInteger(a.value)){state.ask.selected=a.value;state.ask.token='c'.repeat(64)}
         else state.ask=null
         return
       case 'herdr_projects':
@@ -255,6 +257,23 @@ module.exports = function install({system,blocked,blank}) {
         if(!p||p.terminal_id!==terminalId) fail('wrong file target')
         if(a.path==='/srv/demo/Codex/报告 1.html')return 'data:text/html;base64,'+btoa(
           '<style>body{padding:20px}</style><details><summary>Details</summary>42</details><script>document.body.remove()</script><img src="https://example.org/tracker"><a href="https://example.org/">test</a>')
+        if(a.path==='/srv/demo/Codex/check.txt')return 'data:text/plain;base64,'+btoa('Line 1\n<script>literal</script>')
+        if(a.path==='/srv/demo/Codex/guide.pdf'){
+          // Build a synthetic two-page document without external requests.
+          let body='%PDF-1.4\n'
+          const offsets=[]
+          function object(text){offsets.push(body.length);body+=offsets.length+' 0 obj\n'+text+'\nendobj\n'}
+          object('<< /Type /Catalog /Pages 2 0 R >>')
+          object('<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>')
+          for(const n of [5,6])object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << >> /Contents '+n+' 0 R >>')
+          for(const w of [220,390]){
+            const stream='0.04 0.47 0.42 rg 40 315 85 12 re f 40 232 '+w+' 48 re f 40 147 260 48 re f 40 62 180 48 re f\n'
+            object('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream')
+          }
+          const start=body.length
+          body+='xref\n0 7\n0000000000 65535 f \n'+offsets.map(i=>String(i).padStart(10,'0')+' 00000 n \n').join('')
+          return 'data:application/pdf;base64,'+btoa(body+'trailer\n<< /Root 1 0 R /Size 7 >>\nstartxref\n'+start+'\n%%EOF')
+        }
         if(a.path==='/srv/demo/Codex/missing.png')throw Error('附件不存在')
 
         if (a.path!=='/srv/demo/Codex/plot.png') fail('unexpected image preview path')

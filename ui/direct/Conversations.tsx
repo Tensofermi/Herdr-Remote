@@ -3,10 +3,10 @@ import { kinds, launchers } from './profiles';
 import { readWarning } from './readWarnings';
 import { Fragment, memo, useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowDown, Check, Copy, Quote, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
+import { ArrowDown, Check, Copy, History, MoreHorizontal, SquarePen, SquareTerminal, Pin, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { Answer, Viewer } from './Artifacts';
 import type { Artifact } from './artifactPaths';
-import { QuoteMenu, QuotePicker } from './Quote';
+import { QuoteMenu } from './Quote';
 import { SessionDialog } from './SessionDialog';
 import { copyText } from '../lib/clipboard';
 import { QuotaButton } from './Quota';
@@ -88,6 +88,10 @@ export function useAgents(gen: number, isCurrent: () => boolean, transport: {cur
   const current=list.find(p=>selectedPane(p,selected));
   const waiting=!!current&&awaitingIdentity(current);
   const [asking,setAsking]=useState(false);
+  // Keep editing the last verified conversation's local draft on a
+  // transient identity loss. Do not promote it into a different thread.
+  const draftOnly=!!(waiting&&current.agent&&selected!==identity(current)&&!current.launchState&&
+    !current.stale&&changes.current.canDraft(panelKey(current),current.processBinding));
   const [manual,setManual]=useState(0);
   const [locating,setLocating]=useState(0);
   const locatingNow=!!gen&&locating===gen;
@@ -283,7 +287,7 @@ export function useAgents(gen: number, isCurrent: () => boolean, transport: {cur
   const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
   // Reading a local note from storage doesn't invalidate the parent title.
   const localChanged=()=>setList(rows=>rows.slice());
-  return { gen, list, isCurrent, current, asking, setAsking, pin, panelScreen, panelNode, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect, openTerminal, terminalDialog, locatingNow,
+  return { gen, list, isCurrent, current, draftOnly, asking, setAsking, pin, panelScreen, panelNode, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect, openTerminal, terminalDialog, locatingNow,
     choose, error, loading, refresh, drawer, setDrawer, localChanged, afterSend, launch, setLaunch, openNew, returnToPrevious };
 }
 type Agents = ReturnType<typeof useAgents>;
@@ -477,7 +481,7 @@ function restore(node:HTMLElement,last:Anchor,resize=false){
   node.scrollTop+=row.getBoundingClientRect().top-node.getBoundingClientRect().top-last.top*ratio+added;
 }
 
-const Message = memo(function Message({role,text,id,part,cwd,open,pick}:{role:Turn['role'];text:string;id:string;part?:string;cwd?:string|null;open:(file:Artifact)=>void;pick?:(text:string)=>void}) {
+const Message = memo(function Message({role,text,id,part,cwd,open}:{role:Turn['role'];text:string;id:string;part?:string;cwd?:string|null;open:(file:Artifact)=>void}) {
   const [copied,setCopied]=useState(false);
   if(role==='activity')return <div className="hd-activity" data-turn={id}>{text}</div>;
   return <article className={'hd-message '+role} data-turn={id} data-part={part}>
@@ -487,7 +491,6 @@ const Message = memo(function Message({role,text,id,part,cwd,open,pick}:{role:Tu
         <button aria-label="复制回复" className="hd-copy-answer" onClick={async()=>{
           if(await copyText(text)){setCopied(true);setTimeout(()=>setCopied(false),1400);}
         }}>{copied?<Check size={16}/>:<Copy size={16}/>}</button>
-        {pick&&<button type="button" aria-label="选段引用" title="选段引用" onClick={()=>pick(text)}><Quote size={16}/></button>}
         <SpeechButton/>
       </div>
     </>}
@@ -515,8 +518,7 @@ export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:backgroun
 }) {
   const el=useRef<HTMLDivElement>(null);
   const [file,openFile]=useState<Artifact>();
-  const [quoteText,pickQuote]=useState('');
-  const paused=background||!!file||!!quoteText;
+  const paused=background||!!file;
   const [result,setResult]=useState<Result>();
   const [warning,setWarning]=useState('');
   const [error,setError]=useState('');
@@ -541,8 +543,6 @@ export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:backgroun
   const lastTail=useRef<Turn|string>();
   const shown=useRef<Result>();
   const waiting=awaitingIdentity(pane);
-  const canQuote=!background&&!waiting&&usable(pane);
-  useEffect(()=>{if(!canQuote)pickQuote('')},[canQuote]);
   const frozen=waiting&&(previewing||!!result?.messages.length);
   useEffect(()=>{ if(paused||frozen) stopSpeech(); },[paused,frozen]);
   useEffect(()=>stopSpeech,[gen,pane.pane_id,pane.binding]);
@@ -842,6 +842,15 @@ export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:backgroun
   useEffect(()=>{controls.current.plan(true);},[paused,working]);
 
   const turns=useMemo(()=>joinParts(result?.messages||[]),[result]);
+  const groups=useMemo(()=>{
+    const rows: (typeof turns)[]=[];
+    for(const turn of turns){
+      const last=rows.at(-1);
+      if(pane.agent==='agy'&&turn.role==='activity'&&last?.[0].role==='activity')last.push(turn);
+      else rows.push([turn]);
+    }
+    return rows;
+  },[turns,pane.agent]);
   const locked=loading||frozen;
   return <><div className={'hd-reading'+(waiting&&!previewing?' hd-verifying':'')}>
     <div ref={el} className="hd-feed" style={previewing?{visibility:'hidden'}:undefined} onScroll={e=>{
@@ -869,13 +878,24 @@ export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:backgroun
         </p>}
         {result?.snapshot&&<><div className="hd-fallback">{shellReady(pane)?'Bash · 命令将在此终端执行':pane.agent?'仅有终端输出':'终端输出'}</div><div className="hd-snapshot">{result.snapshot}</div></>}
         {!pane.agent&&!shellReady(pane)&&pane.binding&&<button className="hd-blocked" onClick={openTerminal}>打开原始终端操作</button>}
-        {turns.map(({role,text,id,part,end})=><Fragment key={part?.id||id}>
+        {groups.map(group=>{
+          const {role,text,id,part,end}=group[0];
+          if(group.length>1){
+            const summary=Array.from(new Set(group.map(t=>t.text).filter(t=>/ (Codex|Claude|Gemini)$/.test(t))));
+            const failures=group.filter(t=>t.text.startsWith('命令执行失败')).length;
+            return <details className="hd-activity-group" key={id} data-turn={id}>
+              <summary>{group.length} 条工具记录{summary.length?' · '+summary.join('、'):''}
+                {failures?' · '+failures+' 条命令失败':''}</summary>
+              {group.map(t=><div key={t.id} className="hd-activity">{t.text}</div>)}
+            </details>;
+          }
+          return <Fragment key={part?.id||id}>
           {part&&part.index>0&&<button className="hd-part-note" disabled={locked||!result?.more} onClick={()=>void request('before')}>
             长消息 · 从第 {part.index+1} 段开始，加载前段</button>}
-          <Message role={role} text={text} id={id} part={part?.id} cwd={pane.cwd} open={openFile} pick={canQuote?pickQuote:undefined}/>
+          <Message role={role} text={text} id={id} part={part?.id} cwd={pane.cwd} open={openFile}/>
           {part&&end!==undefined&&end+1<part.count&&<button className="hd-part-note" disabled={locked||!result?.newer} onClick={()=>void request('after')}>
             长消息 · 已到第 {end+1} / {part.count} 段，加载后续分段</button>}
-        </Fragment>)}
+        </Fragment>})}
         {result?.newer&&<button className="hd-older" disabled={locked} onClick={()=>void request('after')}>加载后续</button>}
         {!result?.newer&&working&&<div className="hd-working">正在处理…</div>}
         {usable(pane)&&activity(pane)==='blocked'&&<button className="hd-blocked" onClick={openTerminal}>等待确认，打开终端查看</button>}
@@ -895,7 +915,6 @@ export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:backgroun
     (away||result?.newer||news)&&<button className={'hd-latest'+(news?' has-new':'')} aria-label="回到最新" onClick={latest}>
       <ArrowDown size={22}/>{news&&<span>有新进展</span>}</button>}
   </div>
-  {canQuote&&quoteText&&<QuotePicker text={quoteText} insert={quote} close={()=>pickQuote('')}/>}
   {file&&<Viewer file={file} source={target(gen,pane)} close={()=>openFile(undefined)}/>}
   {outline&&<Outline source={source} active={current} visible={turns.filter(t=>t.role==='user').map(t=>({id:t.part?.id||t.id,text:t.text}))}
     font={font} close={closeOutline} jump={jump} latest={latest}/>}

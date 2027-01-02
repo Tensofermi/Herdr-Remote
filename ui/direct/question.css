@@ -6,7 +6,7 @@
 .hd-reading:has(.hd-question) .hd-recovery { display:none }
 .hd-question {
   display:flex; flex-direction:column; min-width:0; min-height:0; flex:none; align-self:center;
-  width:min(760px,calc(100% - 24px)); max-height:78%; margin:6px auto;
+  width:min(760px,calc(100% - 24px)); max-height:min(64%,460px); margin:6px auto;
   background:var(--c-bg); color:var(--c-ink); border:1px solid var(--c-line);
   box-shadow:0 2px 14px #0000000b; border-radius:16px; padding:4px 10px;
   font-size:14px; line-height:1.45; overflow:auto; box-sizing:border-box;
@@ -18,6 +18,7 @@
 .hd-q-head button { padding:0 3px; font-size:13px }
 .hd-q-head small { font-weight:400; color:var(--c-muted) }
 .hd-q-body { overflow:auto; overscroll-behavior:contain; min-height:min(70px,18vh); padding:0 2px; white-space:pre-wrap; overflow-wrap:anywhere }
+.hd-q-body small { display:block; line-height:1.5; padding:3px 0 8px }
 .hd-q-body strong { font-size:16px; display:block; margin:4px 0 9px }
 .hd-question .hd-q-body button { display:flex; justify-content:flex-start; width:100%; margin:6px 0; padding:9px 10px; border:1px solid var(--c-line); text-align:left; white-space:pre-wrap }
 .hd-q-body button span:first-child { font-size:12px; min-width:20px; font-variant-numeric:tabular-nums }
@@ -35,5 +36,13 @@
 
 @media(max-width:400px) {
   .hd-q-actions button { min-width:35px; padding-inline:6px; font-size:13px }
-  .hd-question { width:calc(100% - 16px); max-height:calc(100% - 18px); padding-inline:8px }
+  .hd-question { width:calc(100% - 16px); max-height:min(76%,460px); padding-inline:8px }
 }
+.hd-q-body input { width:100%; box-sizing:border-box; padding:9px; background:var(--c-bg); color:inherit; border:1px solid var(--c-line); border-radius:8px; font-size:16px }
+.hd-reading:has(.hd-agent-notice) { display:flex; flex-direction:column; min-height:0 }
+.hd-reading:has(.hd-agent-notice) .hd-feed { position:relative; inset:auto; flex:1; min-height:0 }
+.hd-reading:has(.hd-agent-notice) .hd-working { display:none }
+.hd-agent-notice { margin:4px auto; padding:6px 10px; font-size:13px; border-radius:9px; color:var(--accent-text); background:var(--accent-soft); overflow-wrap:anywhere }
+.hd-activity-group { margin:8px 0 16px; font-size:.95em; color:var(--c-muted) }
+.hd-activity-group summary { cursor:pointer; font-size:.9em; line-height:1.6; padding:7px 0 }
+.hd-activity-group summary:hover { color:var(--accent-text) }

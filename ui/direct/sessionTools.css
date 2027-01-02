@@ -54,19 +54,11 @@
   .hd-session-dialog.hd-viewer { width:96vw; height:92dvh; }
   .hd-view-head { gap:1px; padding:6px 5px 6px 12px; }
 }
-.hd-quote-head { display:flex; align-items:center; justify-content:space-between; }
-.hd-quote-head button { color:var(--accent-text); }
-.hd-quote-head+p { font-size:14px; margin:4px 0 12px; }
-.hd-quote-lines { overflow:auto; max-height:46dvh; margin-bottom:16px; overscroll-behavior:contain; }
-.hd-quote-lines button {
-  display:flex; width:100%; align-items:flex-start; justify-content:flex-start;
-  gap:10px; padding:11px 10px; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere;
-  line-height:1.55; font-size:15px; font-weight:400;
-}
-.hd-quote-lines span {
-  display:grid; place-items:center; width:18px; height:18px; flex:none; margin-top:2px;
-  border:1px solid var(--c-muted); border-radius:5px;
-}
-.hd-quote-lines button[aria-pressed=true] { background:var(--accent-soft); }
-.hd-quote-lines button[aria-pressed=true] span { background:var(--accent-fill); color:white; border-color:transparent; }
 .hd-session-dialog button:disabled { opacity:.45; cursor:default; }
+.hd-view-body>.hd-document { margin:0; width:100%; padding:16px; color:var(--c-ink); background:var(--c-bg); white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; font:15px/1.65 monospace; overflow:auto }
+.hd-view-body>.hd-pdf { width:100%; min-width:0; display:flex; flex-direction:column; margin:0 }
+.hd-pdf-page { flex:1; min-height:0; overflow:auto }
+.hd-pdf-page canvas { max-width:none; height:auto }
+.hd-pdf-page p { padding:16px }
+.hd-pdf-nav { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:6px; background:var(--c-bg); font-size:13px }
+.hd-pdf-nav button { font-size:14px; padding:4px 7px; min-height:40px; color:var(--accent-text) }

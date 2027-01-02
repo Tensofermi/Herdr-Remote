@@ -16,6 +16,9 @@ export class ConversationChanges {
   private serial=0;
 
   cancel() { this.reset=undefined; }
+  canDraft(panel:string,process?:string|null) {
+    return !!process&&this.known.get(panel)?.process===process&&this.reset?.panel!==panel;
+  }
 
   // Only called on a successful targeted send, never for terminal keystrokes.
   sent(panel:string,p:Pane,gen:number) {

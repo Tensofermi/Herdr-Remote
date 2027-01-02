@@ -432,6 +432,17 @@ class IdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.read(first["binding"])
             verify.return_value = True
+            folder = Path(self.proc["cwd"]).name
+            for title in (f"Alpha | {folder}", "[ . ] Action Required | Alpha | Codex",
+                          f"[ ! ] Action Required | Alpha | {folder}"):
+                self.pane["terminal_title_stripped"] = title
+                self.assertEqual(self.current()["binding"], first["binding"])
+            self.pane["terminal_title_stripped"] = "Alpha | wrong-project"
+            self.assertIsNone(self.current())
+            self.pane["terminal_title_stripped"] = "[ ! ] Action Required | Alpha | Codex"
+            verify.return_value = False
+            self.assertIsNone(self.current())
+            verify.return_value = True
             self.pane["terminal_title_stripped"] = "Alpha other | Codex"
             self.assertIsNone(self.current())
 

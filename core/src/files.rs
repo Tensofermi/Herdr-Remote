@@ -12,19 +12,20 @@ const SCRIPT: &[u8] = include_bytes!("../remote/herdr_files.py");
 const MAX_FILE: usize = 20 * 1024 * 1024;
 const MAX_IMAGE: usize = 8 * 1024 * 1024;
 const MAX_HTML: usize = 2 * 1024 * 1024;
-const BAD_FILE: &str = "只能查看当前项目或上传目录中的 PNG、JPEG、GIF、WebP 图片和 HTML 文件";
+const BAD_FILE: &str =
+    "只能查看当前项目、上传目录或当前 Gemini 临时目录中的图片、HTML、PDF、TXT 和 Markdown 文件";
 
-fn command() -> String {
+fn command(length: usize) -> String {
     format!(
         r#"exec python3 -I -B -c 'import sys;exec(compile(sys.stdin.buffer.read({}), "herdr_files.py", "exec"))'"#,
-        SCRIPT.len()
+        length
     )
 }
 
-fn request(header: serde_json::Value, size: usize) -> Vec<u8> {
+fn request(script: &[u8], header: serde_json::Value, size: usize) -> Vec<u8> {
     let line = header.to_string();
-    let mut input = Vec::with_capacity(SCRIPT.len() + line.len() + 1 + size);
-    input.extend_from_slice(SCRIPT);
+    let mut input = Vec::with_capacity(script.len() + line.len() + 1 + size);
+    input.extend_from_slice(script);
     input.extend_from_slice(line.as_bytes());
     input.push(b'\n');
     input
@@ -81,7 +82,11 @@ fn upload_request(name: &str, data: &str) -> Result<Vec<u8>, String> {
     if size > MAX_FILE {
         return Err(TOO_LARGE.into());
     }
-    let mut input = request(json!({"op":"upload", "name":name, "size":size}), size);
+    let mut input = request(
+        SCRIPT,
+        json!({"op":"upload", "name":name, "size":size}),
+        size,
+    );
     let start = input.len();
     STANDARD.decode_vec(data, &mut input).map_err(|_| INVALID)?;
     if input.len() - start != size {
@@ -121,7 +126,14 @@ fn preview_path(home: &str, path: &str) -> Result<(String, &'static str), String
     {
         return Err(BAD_FILE.into());
     }
-    if root.starts_with('.') {
+    if root == ".gemini" {
+        let parts: Vec<_> = tail.split('/').collect();
+        if !matches!(parts.as_slice(), ["antigravity-cli", "brain", id, "scratch", _]
+            if id.len()==36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        {
+            return Err(BAD_FILE.into());
+        }
+    } else if root.starts_with('.') {
         let (base, token) = tail.split_once('-').ok_or(BAD_FILE)?;
         let valid_token = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_alphanumeric());
         let valid = match root {
@@ -148,6 +160,9 @@ fn preview_mime(name: &str) -> Result<&'static str, String> {
         Some("gif") => "image/gif",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        Some("md" | "markdown") => "text/markdown",
         Some("html" | "htm") => "text/html",
         _ => return Err(BAD_FILE.into()),
     };
@@ -156,6 +171,18 @@ fn preview_mime(name: &str) -> Result<&'static str, String> {
 
 fn check_type(mime: &str, bytes: &[u8]) -> Result<(), String> {
     let valid = match mime {
+        "application/pdf" => {
+            bytes.starts_with(b"%PDF-")
+                && bytes[bytes.len().saturating_sub(1024)..]
+                    .windows(5)
+                    .any(|s| s == b"%%EOF")
+        }
+        "text/plain" | "text/markdown" => {
+            !bytes.is_empty()
+                && bytes.len() <= MAX_HTML
+                && !bytes.contains(&0)
+                && std::str::from_utf8(bytes).is_ok()
+        }
         "text/html" => {
             bytes.len() <= MAX_HTML
                 && !bytes.contains(&0)
@@ -226,10 +253,10 @@ pub fn save_preview(downloads: &std::path::Path, name: &str, url: &str) -> Resul
         }
         match options.open(&path) {
             Ok(mut file) => {
-                // Mark the original HTML as downloaded before writing its body.
+                // Mark the original document as downloaded before writing its body.
                 // Removable drives may not support Windows alternate streams.
                 #[cfg(windows)]
-                if mime == "text/html" {
+                if !mime.starts_with("image/") {
                     let mut zone = path.as_os_str().to_owned();
                     zone.push(":Zone.Identifier");
                     let _ = std::fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n");
@@ -262,7 +289,7 @@ impl Sessions {
         let name = safe_name(&name);
         let input = upload_request(&name, &data)?;
         drop(data);
-        let result = exchange(ssh.clone(), command(), input, 4096, 180).await?;
+        let result = exchange(ssh.clone(), command(SCRIPT.len()), input, 4096, 180).await?;
         upload_path(&ssh.home, &name, result)
     }
 
@@ -277,16 +304,22 @@ impl Sessions {
     ) -> Result<String, String> {
         let ssh = self.session(gen)?;
         let (path, mime) = preview_path(&ssh.home, &path)?;
+        let script = if path.starts_with(&format!("{}.gemini/", ssh.home)) {
+            crate::commands::with_identity(SCRIPT)
+        } else {
+            SCRIPT.to_vec()
+        };
         let input = request(
+            &script,
             json!({"op":"preview","pane":pane_id,"terminal":terminal_id,"path":path}),
             0,
         );
-        let limit = if mime == "text/html" {
+        let limit = if mime.starts_with("text/") {
             MAX_HTML
         } else {
             MAX_IMAGE
         };
-        let bytes = exchange(ssh, command(), input, limit, 90).await?;
+        let bytes = exchange(ssh, command(script.len()), input, limit, 90).await?;
         self.session(gen)?;
         data_url(mime, &bytes)
     }
@@ -341,7 +374,7 @@ mod tests {
             json!({"op":"upload", "name":"demo.bin", "size":MAX_FILE})
         );
         assert_eq!(&rest[sep + 1..], data.as_slice());
-        assert!(!command().contains("demo.bin"));
+        assert!(!command(SCRIPT.len()).contains("demo.bin"));
         // One excess decoded byte still fits in the same base64 length.
         let mut too_big = encoded;
         too_big.pop();
@@ -366,6 +399,21 @@ mod tests {
         assert_ne!(first, next);
         assert_eq!(std::fs::read(dir.join(first)).unwrap(), b"<details/>");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn documents_require_bounded_text_or_pdf_and_restricted_paths() {
+        let scratch =
+            "~/.gemini/antigravity-cli/brain/12345678-1234-4321-8abc-000000000002/scratch/file.pdf";
+        assert_eq!(preview_path(HOME, scratch).unwrap().1, "application/pdf");
+        assert!(preview_path(HOME, &scratch.replace("scratch", "logs")).is_err());
+        assert!(data_url("application/pdf", b"%PDF-1.7\n%%EOF").is_ok());
+        assert!(data_url("application/pdf", b"<html>not a pdf").is_err());
+        for mime in ["text/plain", "text/markdown"] {
+            assert!(data_url(mime, b"example").is_ok());
+            assert!(data_url(mime, b"\0").is_err());
+            assert!(data_url(mime, b"\xff").is_err());
+        }
     }
 
     #[test]

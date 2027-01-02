@@ -17,6 +17,7 @@ MAX_FILE = 20 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_HTML = 2 * 1024 * 1024
 HTML = (".htm", ".html")
+TEXT = (".txt", ".md", ".markdown")
 
 
 class TooLarge(ValueError):
@@ -82,19 +83,35 @@ def upload(name, size, source):
     return (HOME + "/" + UPLOADS + "/" + basename).encode("ascii")
 
 
-def project_roots(pane, terminal):
-    """Read cwd metadata from the current user's existing Herdr daemon only."""
+def snapshot(method, **params):
+    """Read metadata only from the user-owned Herdr socket."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(5)
         conn.connect(HOME + "/.config/herdr/herdr.sock")
         peer = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         require(peer[1] == os.geteuid())
-        conn.sendall(b'{"id":"preview","method":"session.snapshot","params":{}}\n')
+        conn.sendall(json.dumps(dict(id="preview", method=method, params=params)).encode() + b"\n")
         with conn.makefile("rb") as stream:
             reply = json.loads(stream.readline(8 * 1024 * 1024))
     require(reply.get("id") == "preview")
+    return reply["result"]
+
+
+def verify_scratch(pane, terminal, sid):
+    # No other brain files or sessions are eligible. Check the foreground
+    # process and the held AGY presence lock on both sides of the read.
+    require(pane and terminal and identity["UUID"].fullmatch(sid))
+    target = snapshot("pane.get", pane_id=pane)["pane"]
+    require(target["pane_id"] == pane and target["terminal_id"] == terminal and target.get("agent") == "agy")
+    group = snapshot("pane.process_info", pane_id=pane)["process_info"]
+    match = identity["resolve"](target, group)
+    require(match and match["sid"] == sid)
+    return match["binding"]
+
+
+def project_roots(pane, terminal):
     require(isinstance(pane, str) and pane and isinstance(terminal, str) and terminal)
-    return {p.get("foreground_cwd") for p in reply["result"]["snapshot"]["panes"]
+    return {p.get("foreground_cwd") for p in snapshot("session.snapshot")["snapshot"]["panes"]
             if p.get("pane_id") == pane and p.get("terminal_id") == terminal}
 
 
@@ -103,9 +120,12 @@ def image_parts(path, pane=None, terminal=None):
     require("\\" not in path and all(c.isprintable() for c in path))
     parts = path[len(HOME) + 1:].split("/")
     require(len(parts) >= 2 and all(parts))
-    require(parts[-1].lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp") + HTML))
+    require(parts[-1].lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp") + HTML + TEXT + (".pdf",)))
     if parts[0] == UPLOADS:
         require(len(parts) == 2 and re.fullmatch(r"[A-Za-z0-9]{12}-" + SAFE_NAME, parts[1]))
+    elif parts[0] == ".gemini":
+        require(len(parts) == 6 and parts[1:3] == ["antigravity-cli", "brain"]
+                and parts[4] == "scratch" and not parts[5].startswith("."))
     elif parts[0] == OLD_IMAGES:
         require(len(parts) == 2 and re.fullmatch(r"phone-[A-Za-z0-9]{12}\.jpg", parts[1]))
     else:
@@ -135,7 +155,11 @@ def is_image(name, data):
 def preview(path, pane, terminal):
     parts = image_parts(path, pane, terminal)
     html = parts[-1].lower().endswith(HTML)
-    limit = MAX_HTML if html else MAX_IMAGE
+    text = parts[-1].lower().endswith(TEXT)
+    scratch = parts[0] == ".gemini"
+    if scratch:
+        binding = verify_scratch(pane, terminal, parts[3])
+    limit = MAX_HTML if html or text else MAX_IMAGE
     with directory(parts[:-1]) as root:
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY,
                      dir_fd=root)
@@ -147,7 +171,13 @@ def preview(path, pane, terminal):
                 raise TooLarge()
             data = source.read(info.st_size + 1)
             require(len(data) == info.st_size and os.fstat(fd).st_mtime_ns == info.st_mtime_ns)
-    if html:
+    if scratch:
+        require(verify_scratch(pane, terminal, parts[3]) == binding)
+    if text:
+        require(b"\0" not in data and data.decode("utf-8"))
+    elif parts[-1].lower().endswith(".pdf"):
+        require(data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:])
+    elif html:
         require(b"\0" not in data and "<" in data.decode("utf-8"))
     else:
         require(is_image(parts[-1], data))
@@ -176,7 +206,7 @@ if __name__ == "__main__":
     except PermissionError:
         fail("attachment_permission", "附件操作被拒绝，请核对文件和目录权限")
     except TooLarge:
-        fail("attachment_large", "附件过大，图片上限 8 MiB，HTML 上限 2 MiB")
+        fail("attachment_large", "附件过大，图片和 PDF 上限 8 MiB，网页和文本上限 2 MiB")
     except ValueError:
         fail("attachment_invalid", "附件不可用，请检查当前项目目录、文件权限或格式")
     except Exception:

@@ -246,6 +246,9 @@ def codex_history(sid, limit, flags, mode, anchor):
                 continue
             if kind == "userMessage":
                 role, text = "user", text_blocks(msg.get("content"))
+                replies = schema.replies(text)
+                if replies:
+                    text = "\n\n".join(q + "\n" + a for _, q, a in replies)
             elif kind == "agentMessage":
                 role, text = "assistant", msg.get("text")
                 if not isinstance(text, str):
@@ -289,7 +292,7 @@ def agy_records(path, sid, flags, mode):
                     call = calls[index]
                     if isinstance(call, dict) and call.get("name"):
                         yield message(schema.AGENT, sid, [offset, index], "activity",
-                                      schema.tool(call["name"]), native)
+                                      schema.command(call), native)
             text = row.get("content")
             # Reasoning and tool arguments have separate fields. Read only
             # this completed planner step's public string, without rewriting it.

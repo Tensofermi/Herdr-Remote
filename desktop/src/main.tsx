@@ -159,8 +159,8 @@ function App(){
     return true;
   }
   function update(d:Draft){
-    if(!id||blocked||lock.current||agents.waiting)return;
-    save(all=>({...all,[id]:d}));
+    if(blocked||lock.current||(!id&&!agents.draftOnly))return;
+    save(all=>({...all,[agents.viewKey]:d}));
   }
   function attach(files:File[]){
     if(!files.length||lock.current)return;
@@ -265,7 +265,7 @@ function App(){
         <Timeline onQuestion={agents.setAsking} quote={quote.insert} key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
           paused={direct||blocked||!!dialog||visible} openTerminal={terminal} togglePreview={agents.togglePreview} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} previewing={agents.previewing}
           outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure}/>
-        {!direct&&<Composer asking={agents.asking} field={field} undo={quote.undo} key={agents.viewKey} pane={pane} busy={agents.locatingNow?'正在定位…':busy} draft={draft} update={update} attach={attach} send={send}/>}
+        {!direct&&<Composer draftOnly={agents.draftOnly} asking={agents.asking} field={field} undo={quote.undo} key={agents.viewKey} pane={pane} busy={agents.locatingNow?'正在定位…':busy} draft={draft} update={update} attach={attach} send={send}/>}
       </>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
     </main>
     {online&&dialog==='quota'&&<QuotaDialog {...quota} close={()=>setDialog(null)}/>}

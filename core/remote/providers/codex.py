@@ -64,3 +64,47 @@ class Codex:
         if type(msg.get("exitCode")) is int and msg["exitCode"]:
             return name + " · 退出码 " + str(msg["exitCode"])
         return name + (" · 已完成" if status in ("completed", "done", "success") else "")
+
+    @staticmethod
+    def replies(text):
+        """Public answers only. Preserve unrecognized envelopes as ordinary text."""
+        import json
+        start, end = "<send_user_message_question_reply>", "</send_user_message_question_reply>"
+        if not isinstance(text, str) or not text.startswith(start) or not text.endswith(end):
+            return []
+        try:
+            data = json.loads(text[len(start):-len(end)])
+            result = []
+            for item in data:
+                tool, call, index = json.loads(item["questionItemId"])
+                if (tool != "request_user_input_async" or not isinstance(call, str)
+                        or type(index) is not int or not isinstance(item["question"], str)
+                        or not isinstance(item["answer"], str)):
+                    return []
+                result.append(((call, index), item["question"], item["answer"]))
+            return result
+        except (TypeError, KeyError, ValueError, RecursionError):
+            return []
+
+    @classmethod
+    def preview(cls, db, sid):
+        """A preview for one queued prompt. Never authorizes a key or submission."""
+        import json
+        rows = db.execute("""SELECT item_json FROM thread_items WHERE thread_id=?
+            AND item_type IN ('userMessage','agentMessage') AND length(item_json)<65536
+            ORDER BY rollout_ordinal DESC LIMIT 32""", (sid,))
+        for raw, in rows:
+            item = json.loads(raw)
+            if not isinstance(item, dict) or item.get("type") == "userMessage":
+                break
+            if item.get("delivery") != "async" or not item.get("questions"):
+                continue
+            questions = item["questions"]
+            if not isinstance(questions, list) or len(questions) != 1 or not isinstance(questions[0], dict):
+                break
+            title, options = questions[0].get("title"), questions[0].get("options") or []
+            if (isinstance(title, str) and 0 < len(title) <= 4096 and isinstance(options, list)
+                    and len(options) <= 15 and all(isinstance(o, str) and 0 < len(o) <= 4096 for o in options)):
+                return item.get("id"), title, options
+            break
+        return None

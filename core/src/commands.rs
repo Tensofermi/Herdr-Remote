@@ -263,11 +263,20 @@ impl Sessions {
     ) -> Result<(), String> {
         target.validate()?;
         check_binding(&token)?;
-        if !(value.as_u64().is_some_and(|n| n < 16)
+        let draft = value.get("draft").and_then(|v| v.as_str());
+        if !(draft.is_some_and(|s| {
+            value.as_object().is_some_and(|obj| obj.len() == 1)
+                && !s.trim().is_empty()
+                && s.len() <= 2048
+                && !s.chars().any(char::is_control)
+        }) || value.as_u64().is_some_and(|n| n < 16)
             || matches!(
                 value.as_str(),
                 Some(
-                    "up" | "down"
+                    "open"
+                        | "back"
+                        | "up"
+                        | "down"
                         | "left"
                         | "right"
                         | "esc"

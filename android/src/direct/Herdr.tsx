@@ -117,11 +117,11 @@ export default function Herdr() {
   const {text,images} = drafts[draftKey] || {text:'',images:[]};
   const hasDrafts=Object.values(drafts).some(d=>d.text||d.images.length);
   function setText(value:string) {
-    setDrafts(d => ({...d,[id]:{text:value,images:d[id]?.images || []}}));
+    setDrafts(d => ({...d,[draftKey]:{text:value,images:d[draftKey]?.images || []}}));
   }
   const quote=useQuote(draft,liveGen+'/'+id,text,setText);
   function setImages(value:Photo[]) {
-    setDrafts(d => ({...d,[id]:{images:value,text:d[id]?.text || ''}}));
+    setDrafts(d => ({...d,[draftKey]:{images:value,text:d[draftKey]?.text || ''}}));
   }
   function removeDrafts(key:string) {
     setDrafts(d=>Object.fromEntries(Object.entries(d).filter(([id])=>
@@ -456,8 +456,8 @@ export default function Herdr() {
         }}><ImagePlus size={21}/></button>}
         <button aria-label="语音输入" disabled={composeLocked} onClick={() => startMedia('voice')}><Mic size={21}/></button>
         </>}
-        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={pin?'发到 '+pin.pane.pane_id:terminal?'发到屏幕上选中的面板':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
-          readOnly={!!sending||agents.locatingNow||(!terminal&&agents.waiting)} onChange={e => setText(e.target.value)} />
+        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={pin?'发到 '+pin.pane.pane_id:terminal?'发到屏幕上选中的面板':agents.draftOnly||agents.asking?'可继续写草稿，暂不发送':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
+          readOnly={!!sending||agents.locatingNow||(!terminal&&agents.waiting&&!agents.draftOnly)} onChange={e => setText(e.target.value)} />
         {!commandLine&&(terminal || !pane?.firstPrompt&&(text || images.length>0)) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!terminal&&agents.asking) || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
         <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!terminal&&agents.asking) || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
       </div>}

@@ -113,6 +113,44 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 files.preview(str(self.upload(name, data)), "p1", "t1")
 
+    def test_document_links(self):
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        with mock.patch.object(files, "project_roots", return_value={str(self.project)}):
+            for name, content in [("demo.pdf", pdf), ("notes.txt", "文本".encode()), ("doc.md", b"# Test")]:
+                path = self.project / name
+                path.write_bytes(content)
+                self.assertEqual(files.preview(str(path), "p1", "t1"), content)
+                path.write_bytes(b"\x00bad")
+                with self.assertRaises(ValueError):
+                    files.preview(str(path), "p1", "t1")
+        path = self.upload("brief.md", b"demo")
+        self.assertEqual(files.preview(str(path), "p1", "t1"), b"demo")
+
+    def test_scratch_requires_same_active_gemini(self):
+        import re
+        sid = "12345678-1234-4321-8abc-000000000002"
+        folder = self.home / ".gemini" / "antigravity-cli" / "brain" / sid / "scratch"
+        folder.mkdir(parents=True)
+        path = folder / "result.pdf"
+        data = b"%PDF-1.7\n%%EOF"
+        path.write_bytes(data)
+        pane = dict(pane_id="p1", terminal_id="t1", agent="agy")
+        target = dict(sid=sid, binding="verified")
+        lookup = mock.Mock(return_value=target)
+        def rpc(method, **args):
+            return dict(pane=pane) if method == "pane.get" else dict(process_info={})
+        with mock.patch.object(files, "snapshot", side_effect=rpc), \
+                mock.patch.object(files, "identity", dict(UUID=re.compile(r"[\da-f-]{36}"), resolve=lookup), create=True):
+            self.assertEqual(files.preview(str(path), "p1", "t1"), data)
+            for bad in (folder.parent / path.name, folder / ".hidden.pdf", folder / "../unexpected.pdf"):
+                with self.assertRaises(ValueError):
+                    files.preview(str(bad), "p1", "t1")
+            with self.assertRaises(ValueError):
+                files.preview(str(path), "p1", "other")
+            lookup.side_effect = [target, dict(sid="other", binding="changed")]
+            with self.assertRaises(ValueError):
+                files.preview(str(path), "p1", "t1")
+
     def test_html_preserves_bytes_and_checks_project_type_and_size(self):
         path = self.project / "图表 1.HTML"
         good = "<details><summary>展开</summary>明细</details>".encode()

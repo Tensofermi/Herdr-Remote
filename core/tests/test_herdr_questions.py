@@ -68,6 +68,35 @@ class ParseTests(unittest.TestCase):
             self.assertFalse(parse(text + "\nnext", True).get("yesNo"))
 
 
+class AsyncTests(unittest.TestCase):
+    def test_preview_and_historical_reply(self):
+        import json
+        schema = load("herdr_identity").Codex
+        db = Mock()
+        msg = dict(id="call_test", type="agentMessage", delivery="async",
+                   questions=[dict(title="Pick", options=["One", "Two"])])
+        db.execute.return_value = [(json.dumps(msg),)]
+        self.assertEqual(schema.preview(db, "sid"), ("call_test", "Pick", ["One", "Two"]))
+        db.execute.return_value = [('{"type":"userMessage"}',), (json.dumps(msg),)]
+        self.assertIsNone(schema.preview(db, "sid"))
+        item = json.dumps(["request_user_input_async", "call_test", 0])
+        raw = json.dumps([dict(answer="Two", question="Pick", questionItemId=item)])
+        xml = "<send_user_message_question_reply>\n" + raw + "\n</send_user_message_question_reply>"
+        self.assertEqual(schema.replies(xml), [(("call_test", 0), "Pick", "Two")])
+        for text in ["prefix" + xml, xml + "suffix", xml.replace("request_user_input_async", "x")]:
+            self.assertEqual(schema.replies(text), [])
+
+    def test_progress_only_for_observed_status(self):
+        q = load("herdr_questions")
+        q.call = Mock(return_value={"agent":dict(agent="claude", pane_id="w4:pA", agent_status="working")})
+        row = "● [12:00:59] herdr agent wait target --timeout 600000 running"
+        self.assertEqual(q.notice("agy", row)["notice"], "后台等待　Claude w4:pA · 工作中")
+        self.assertIsNone(q.notice("agy", row + " PRIVATE"))
+        self.assertIsNone(q.notice("codex", row))
+        q.call.assert_called_once_with("agent.get", target="target")
+        self.assertIn("重连", q.notice("codex", "• Reconnecting... 2/5 (32m 33s • esc to interrupt)")["notice"])
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         self.lib = load("herdr_action")
@@ -109,6 +138,71 @@ class GuardTests(unittest.TestCase):
 
     def act(self, token, key):
         self.lib.perform(dict(self.req, action="answer", token=token, value=key))
+
+    def test_queued_only_allows_open_and_ignores_working_timer(self):
+        self.text = ("• Working (1s • esc to interrupt)\n• Queued follow-up inputs\n"
+                     "  ? 1 question · 8s\n    shift+← to answer\n\n› Ask Codex to do anything")
+        token = self.token()
+        self.text = self.text.replace("8s", "7s").replace("1s", "2s")
+        self.assertEqual(self.lib.live_question(self.req)["mode"], "queued")
+        for key in ["enter", 0, "esc", {"draft":"text"}]:
+            with self.assertRaises(SystemExit):
+                self.act(token, key)
+        self.act(token, "open")
+        self.assertEqual(self.writes, [dict(pane_id="w1:p1", text="", keys=["shift+left"])])
+        self.text = MENU
+        with self.assertRaises(SystemExit):
+            self.act(token, "open")
+
+    def test_expanded_is_scoped_to_active_widget(self):
+        self.text = ("Old terminal output\n• Queued follow-up inputs\n\n  Pick a test\n\n"
+                     "  › 1. Phone\n    2. Desktop\n    3. Other\n\n"
+                     "  enter submit   ^] skip   shift+→ main prompt")
+        card = self.lib.live_question(self.req)
+        self.assertEqual(card["title"], "Pick a test")
+        self.text = self.text.replace("   shift+→", "\n  shift+→")
+        self.assertEqual(self.lib.live_question(self.req)["mode"], "expanded")
+        card = self.lib.live_question(self.req)
+        self.assertNotIn("Old terminal", card["screen"])
+        self.replace = self.text.replace("Old terminal", "Unrelated")
+        self.act(card["token"], 1)
+        self.assertEqual(self.writes[-1]["keys"], ["down"])
+        self.replace = None
+        self.text = self.text.replace("Desktop","Tablet")
+        with self.assertRaises(SystemExit):
+            self.act(card["token"], "enter")
+        self.act(self.token(), "back")
+        self.assertEqual(self.writes[-1]["keys"], ["shift+right"])
+
+    def test_other_repaints_with_the_typed_answer_before_enter(self):
+        self.text = ("• Queued follow-up inputs\n\n  Pick a test\n\n"
+                     "    1. Phone\n    2. Desktop\n  › 3. Other\n\n"
+                     "  enter submit   ^] skip   shift+→ main prompt")
+        token = self.token()
+        with self.assertRaises(SystemExit):
+            self.act(token, "enter")
+        value = "中国　北京"
+        self.act(token, {"draft":value})
+        self.assertEqual(self.writes, [dict(pane_id="w1:p1", text=value, keys=[])])
+        self.text = self.text.replace("Other", value)
+        self.assertNotEqual(self.token(), token)
+        self.act(self.token(), "enter")
+        self.assertEqual(self.writes[-1]["keys"], ["enter"])
+
+    def test_free_text_is_separate_from_confirmation(self):
+        self.text = ("• Queued follow-up inputs\n\n  Name?\n\n  Type your answer\n\n"
+                     "  enter submit   ^] skip   shift+→ main prompt")
+        token = self.token()
+        for value in ["\r", "line\nbreak", "bad\x1b", "x"*2049]:
+            with self.assertRaises(SystemExit):
+                self.act(token, {"draft":value})
+        self.act(token, {"draft":"蓝色"})
+        self.assertEqual(self.writes, [dict(pane_id="w1:p1", text="蓝色", keys=[])])
+        self.text = self.text.replace("Type your answer", "蓝色")
+        with self.assertRaises(SystemExit):
+            self.act(token, "enter")
+        self.act(self.token(), "enter")
+        self.assertEqual(self.writes[-1]["keys"], ["enter"])
 
     def test_move_only_then_explicit_confirm(self):
         self.act(self.token(), 2)

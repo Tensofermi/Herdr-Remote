@@ -78,6 +78,15 @@ class AgyHistoryTests(unittest.TestCase):
         ])
         self.assertEqual(self.read("outline"), [{"id": rows[0]["id"], "text": "检查文件"}])
 
+    def test_delegation_uses_fixed_labels_only(self):
+        commands = ["herdr agent wait codex-demo --timeout 600000", "herdr agent get claude-demo",
+                    "herdr agent prompt codex-demo PRIVATE", "echo herdr agent wait claude-demo",
+                    "herdr agent get codexPRIVATE"]
+        self.append("PLANNER_RESPONSE", tool_calls=[
+            dict(name="run_command", args=dict(CommandLine=line, toolSummary="PRIVATE")) for line in commands])
+        self.assertEqual([m["text"] for m in self.read()],
+                         ["等待 Codex", "检查 Claude", "联系 Codex", "调用 run_command", "调用 run_command"])
+
     def test_rejects_unfinished_untrusted_and_ambiguous_envelopes(self):
         self.question("唯一有效提问")
         self.question("PRIVATE", status="RUNNING")

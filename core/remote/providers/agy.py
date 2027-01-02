@@ -93,6 +93,20 @@ class Agy:
         return request[1].strip() if request else ""
 
     @staticmethod
+    def command(call):
+        # Match only the executable, operation and a well-known agent prefix.
+        # The result is composed exclusively of fixed labels, never arguments.
+        args = call.get("args")
+        line = args.get("CommandLine") if isinstance(args, dict) else None
+        if call.get("name") == "run_command" and isinstance(line, str):
+            match = re.match(r"^herdr agent (get|read|send|prompt|start|wait) (codex|claude|agy)(?=[-_\s]|$)", line)
+            if match:
+                verb = {"get": "检查", "read": "查看", "send": "联系", "prompt": "联系",
+                        "start": "启动", "wait": "等待"}[match[1]]
+                return verb + " " + {"codex": "Codex", "claude": "Claude", "agy": "Gemini"}[match[2]]
+        return Agy.tool(call["name"])
+
+    @staticmethod
     def tool(name):
         # Never derive labels from args, payloads, or custom MCP server names.
         if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):

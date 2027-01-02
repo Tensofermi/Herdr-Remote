@@ -176,7 +176,9 @@ function bridge({photoPath,model,panes,harnesses}) {
         case 'herdr_answer':
           if(!state.ask||state.ask.token!==args.token||state.ask.paneId!==args.target.paneId)fail('wrong question')
           state.answers.push(args)
-          if(Number.isInteger(args.value)){state.ask.selected=args.value;state.ask.token='c'.repeat(64)}
+          if(args.value==='open'&&state.ask.mode==='queued'){
+            Object.assign(state.ask,{mode:'expanded',selected:0,token:'b'.repeat(64),options:[...state.ask.options,'Other']})
+          }else if(Number.isInteger(args.value)){state.ask.selected=args.value;state.ask.token='c'.repeat(64)}
           else state.ask=null
           return
         case 'herdr_resize': state.resizes.push({gen,cols,rows});return
@@ -300,6 +302,7 @@ function bridge({photoPath,model,panes,harnesses}) {
           return reply(cmd,undefined)
         }
         case 'herdr_preview_file':
+          if(args.path==='/srv/demo/demo/notes.md'&&gen===state.gen&&paneId==='w4:pQ')return 'data:text/markdown;base64,'+btoa('# Preview')
           if(gen!==state.gen||args.path!=='/srv/demo/demo/chart.png'||!panes.some(p=>p.pane_id===paneId&&p.terminal_id===terminalId))
             fail('invalid file request')
           state.preview=args.path
@@ -771,7 +774,7 @@ async function outputs({page,drawer,feed,role,tap,show,read,ok,select,input,shot
   await tap('连接默认会话')
   await drawer.waitFor()
   await page.evaluate(()=>testFixtures.history.get('w4:pQ').push({role:'assistant',
-    text:'本周有三个重点。先看分组结果，再确认细节。\n\n![报告图片](./chart.png)\n\n```html\n<style>details[open]{padding:13px}</style><details><summary>展开结果</summary>73%</details>\n```'}))
+    text:'本周有三个重点。先看分组结果，再确认细节。\n\n![报告图片](./chart.png)\n\n[查看说明](file:///srv/demo/demo/notes.md)\n\n```html\n<style>details[open]{padding:13px}</style><details><summary>展开结果</summary>73%</details>\n```'}))
   await select(codex)
   await input.fill('我的草稿')
   await tap('选择图片')
@@ -793,22 +796,14 @@ async function outputs({page,drawer,feed,role,tap,show,read,ok,select,input,shot
   await shot('draft-quote')
   await tap('撤销引用')
   assert.equal(await input.inputValue(),'我的草稿')
-  const pick=role('选段引用').last()
-  await pick.tap()
-  await tap('本周有三个重点。')
-  await shot('quote-picker')
-  await tap('加入草稿 · 1')
-  assert.equal(await input.inputValue(),'我的草稿\n> 本周有三个重点。\n\n')
-  assert(await role('移除图片 1').isVisible())
-  await tap('撤销引用')
-  await pick.tap()
-  await tap('全选')
-  await tap('清空')
-  assert(await role('加入草稿').isDisabled())
-  assert.equal(await page.evaluate(()=>window.__herdrBack()),'hint')
-  await page.locator('dialog').waitFor({state:'detached'})
-  assert.equal(await input.inputValue(),'我的草稿')
+  assert.equal(await role('选段引用').count(),0)
   assert.equal((await read()).preview,undefined)
+  await feed.getByRole('link',{name:'查看说明'}).tap()
+  await page.locator('.hd-document').filter({hasText:'# Preview'}).waitFor()
+  await tap('保存到本地')
+  assert.equal((await read()).saved.name,'notes.md')
+  await shot('document')
+  await tap('关闭预览')
   await tap('预览图片 chart.png')
   await tap('放大图片')
   await tap('保存到本地')
@@ -868,7 +863,8 @@ async function directTerminal({page,drawer,feed,role,tap,show,read,ok,select,inp
   await tap('返回对话')
   await feed.waitFor()
   assert.equal(await input.inputValue(),'保留我的聊天草稿')
-  assert(await input.evaluate(el=>el.readOnly))
+  assert(await input.isEditable())
+  assert(await role("发送并回车").isDisabled())
   assert(Math.abs(await feed.evaluate(el=>el.scrollTop)-top)<2,'return must keep reading position')
 
   await page.evaluate(()=>{testFixtures.listMode='empty'})
@@ -910,7 +906,7 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   })
   await page.getByText(/暂时没有匹配的会话 · 查看只读终端/).waitFor()
   assert(!await drawer.isVisible())
-  assert(await input.evaluate(el=>el.readOnly))
+  assert(await input.evaluate(el=>!el.readOnly))
   assert(await role('发送并回车').isDisabled())
   assert(await role('移除图片 1').isDisabled())
   assert.equal(await input.inputValue(),'只属于这条对话')
@@ -939,6 +935,20 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   assert.deepEqual(answers.map(a=>a.value),[1,'enter'])
   assert(answers.every(a=>a.target.binding===null&&a.target.paneId===codex.pane_id))
   assert.equal(await input.inputValue(),'只属于这条对话')
+  await page.evaluate(()=>{testState.ask={paneId:testFixtures.panes[0].pane_id,mode:'queued',token:'d'.repeat(64),title:'先验证哪个平台？',options:['桌面端','Android'],selected:-1,hint:'',screen:''}})
+  await tap('刷新')
+  await card.getByText('先验证哪个平台？').waitFor()
+  await input.fill('提问时继续编辑草稿')
+  await shot('queued')
+  await card.getByText('Android',{exact:true}).tap()
+  await card.locator('[aria-pressed=true]').filter({hasText:'Android'}).waitFor()
+  await shot('expanded')
+  assert.deepEqual((await read()).answers.slice(2).map(a=>a.value),['open',1])
+  await tap('确认选择')
+  await card.waitFor({state:'detached'})
+  assert.equal(await input.inputValue(),'提问时继续编辑草稿')
+  await input.fill('只属于这条对话')
+  ok('async question preview, separate navigation and confirmation with draft preserved')
   await page.evaluate(()=>{testState.ask={paneId:testFixtures.panes[0].pane_id,token:'d'.repeat(64),title:'允许执行以下命令吗？\n  git push origin main\n\n项目目录 ./demo\n请核对操作范围\n确认后将执行',options:['允许一次','始终允许','拒绝'],selected:0,hint:'Enter to confirm',screen:'权限请求'}})
   await tap('刷新')
   await card.locator('.hd-q-body > pre').filter({hasText:'git push origin main'}).waitFor()

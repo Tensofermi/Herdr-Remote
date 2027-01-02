@@ -356,7 +356,14 @@ def codex_id(proc, pane, ticks, explicit, rollouts=None):
         return None, explicit
     title = (pane.get("terminal_title_stripped") or "").strip().casefold()
     born = time.time() - float(Path("/proc/uptime").read_text().split()[0]) + int(ticks) / os.sysconf("SC_CLK_TCK")
-    named, exact, launched = set(), set(), set()
+    # Codex labels the TUI with the workspace basename, even when a
+    # different agent launched it. Keep literal matches as competing IDs.
+    # Additional forms are usable only with a verified live writer.
+    variants = {title}
+    if pane.get("agent_status") == "blocked":
+        variants.add(re.sub(r"^\[ [!.] \] action required \| ", "", title))
+    folder = Path(proc["cwd"]).name.casefold()
+    named, exact, launched, decorated = set(), set(), set(), set()
     ids = {} if rollouts is None else rollouts
     for sid, name, fallback, created, rollout in rows:
         if not UUID.fullmatch(sid):
@@ -366,11 +373,18 @@ def codex_id(proc, pane, ticks, explicit, rollouts=None):
                title in (s.strip().casefold(), s.strip().casefold() + " | codex")
                for s in (name, fallback)):
             exact.add(sid)
+        if any(isinstance(s, str) and s.strip() and
+               any(s.strip().casefold() + " | " + suffix in variants
+                   for suffix in ("codex", folder) if suffix)
+               for s in (name, fallback)):
+            decorated.add(sid)
         if any(isinstance(s, str) and len(s.strip()) >= 3 and title.startswith(s.strip().casefold())
                for s in (name, fallback)):
             named.add(sid)
         if isinstance(created, (int, float)) and abs(created / 1000 - born) <= 12:
             launched.add(sid)
+    decorated -= exact
+    exact |= decorated
     named = exact or named
     owners = writer_owners()
     direct = {k for k, v in owners.items() if v == proc["pid"] and k in ids}
@@ -391,6 +405,8 @@ def codex_id(proc, pane, ticks, explicit, rollouts=None):
                 return sid, exact
         except (OSError, subprocess.SubprocessError):
             pass
+        return None, exact | explicit | launched
+    if decorated:
         return None, exact | explicit | launched
     visible = visible_matches(pane["pane_id"], ids)
     candidates = named | launched | explicit | visible

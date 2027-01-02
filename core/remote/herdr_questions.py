@@ -1,5 +1,6 @@
-"""Live Agent menus. Bundled with herdr_action, never read from conversation history."""
+"""Live Agent menus. A historical preview never grants permission to submit."""
 import re
+import sqlite3
 
 # Codex, Claude Code and AGY use different cursors. Only the currently visible
 # screen with an active selector (or a Herdr block) can produce controls.
@@ -111,7 +112,7 @@ def parse_question(text, blocked):
     return dict(title=title, options=options, selected=cursor, hint=hint, screen=text)
 
 
-def panel_guard(req):
+def panel_guard(req, context=None):
     """An unresolved history may still have one verifiable foreground Agent."""
     pane = req["pane"]
     p = call("pane.get", pane_id=pane)["pane"]
@@ -132,6 +133,8 @@ def panel_guard(req):
         match = identity["resolve"](p, info)
         if not match or match["binding"] != req["binding"] or match["pid"] != pid:
             refuse()
+        if context is not None:
+            context.update(match)
     process = identity["digest"](pane, p["terminal_id"], kind, info["shell_pid"], pid, ticks,
                                  proc.get("cwd"), req.get("binding"))
     # Herdr may fill in the initial "idle" status late even as an Agent
@@ -142,24 +145,123 @@ def panel_guard(req):
     return process, status, p.get("state_change_seq")
 
 
+# Codex continues printing tool activity while a queued question is open.
+# Only the live widget below this boundary belongs to the selection. Never
+# turn a question from history into a selector or accept Enter on a preview.
+QUEUE = "• Queued follow-up inputs"
+SUBMIT = re.compile(r"enter submit\s+\^\] skip\s+shift\+→ main prompt(?:\s+shift\+← next question)?")
+WAIT = re.compile(r"● \[\d\d:\d\d:\d\d\] herdr agent wait ([a-zA-Z0-9_-]{1,64})(?: --timeout \d{1,10})? running")
+
+
+def codex_widget(text):
+    lines = text.splitlines()
+    for i in range(len(lines)-1, max(-1, len(lines)-81), -1):
+        if lines[i].strip() != QUEUE:
+            continue
+        body = lines[i+1:]
+        # On a narrow terminal the key legend wraps across several rows.
+        for size in range(1, min(len(body), 4)+1):
+            footer = " ".join(row.strip() for row in body[-size:])
+            if SUBMIT.fullmatch(footer):
+                return "expanded", "\n".join([*body[:-size], footer]).strip("\n")
+        for j, line in enumerate(body):
+            if (j and len(body)-j <= 10 and line.strip() == "shift+← to answer"
+                    and any(row.lstrip().startswith("› ") for row in body[j+1:])):
+                count = re.fullmatch(r"\? ([1-9]\d?) questions?(?: · \d+s)?", body[j-1].strip())
+                if count:
+                    return "queued", count[1]
+        break
+    return None
+
+
+def codex_card(widget, match):
+    mode, body = widget
+    if mode == "queued":
+        card = dict(mode=mode, title=body + " 个问题待回答", options=[], selected=-1,
+                    hint="", screen="", count=int(body))
+        if body == "1" and match.get("sid"):
+            schema = identity["Codex"]
+            try:
+                with identity["database"](identity["CODEX"] / schema.HISTORY) as db:
+                    preview = schema.preview(db, match["sid"])
+                if preview:
+                    title_id, card["title"], card["options"] = preview
+                    card["_preview"] = title_id
+            except (OSError, ValueError, RecursionError, sqlite3.Error):
+                pass  # Opening the verified live widget still works.
+        return card
+    card = parse_question(body, True)
+    if card and card["options"]:
+        card["title"] = card["title"].strip()
+        if card["selected"] == len(card["options"])-1 and card["options"][-1] == "Other":
+            card["editable"] = True
+    else:
+        # A free-form question has no cursor. Only offer typing at the
+        # explicit empty-input placeholder, never over an existing draft.
+        content, _, hint = body.rpartition("\n")
+        card = dict(title=content.strip(), options=[], selected=-1, hint=hint, screen=body)
+        if content.rstrip().endswith("\n  Type your answer"):
+            card.update(title=content.rstrip().rsplit("\n", 1)[0].strip(), editable=True)
+    card["mode"] = mode
+    return card
+
+
+def notice(agent, text):
+    lines = text.splitlines()[-15:]
+    if agent == "codex":
+        for line in reversed(lines):
+            retry = re.fullmatch(r"[•◦⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Reconnecting\.\.\. (\d+/\d+) \(.+esc to interrupt\)", line.strip())
+            if retry:
+                return {"notice": "Codex 正在重连 · " + retry[1]}
+    if agent != "agy":
+        return None
+    statuses = []
+    for line in lines:
+        wait = WAIT.fullmatch(line.strip())
+        if not wait:
+            continue
+        label = "等待助手返回"
+        try:
+            child = call("agent.get", target=wait[1])["agent"]
+            name = {"codex": "Codex", "claude": "Claude", "agy": "Gemini"}.get(child.get("agent"))
+            status = {"working": "工作中", "blocked": "等待回答", "done": "本轮结束",
+                      "idle": "空闲"}.get(child.get("agent_status"), "等待返回")
+            pane = child.get("pane_id")
+            if name and isinstance(pane, str) and re.fullmatch(r"w\w+:p\w+", pane):
+                label = f"{name} {pane} · {status}"
+        except (SystemExit, OSError, KeyError, ValueError):
+            pass  # A background wait can outlive its target.
+        statuses.append(label)
+        if len(statuses) == 4:
+            break
+    if statuses:
+        return {"notice": "后台等待　" + "　".join(statuses)}
+    return None
+
+
 def live_question(req):
-    # Only check a full conversation binding if the current screen has a
-    # question. Idle polling must not scan the provider's session database.
     quick = dict(req, binding=None)
     process, state, seq = panel_guard(quick)
     text = visible_question(req)
-    card = parse_question(text, state == "blocked")
-    if not card:
+    widget = codex_widget(text) if req["agent"] == "codex" else None
+    card = None if widget else parse_question(text, state == "blocked")
+    if not widget and not card:
+        if req.get("action") != "answer":
+            return notice(req["agent"], text)
         return None
+    match = {}
     if req.get("binding"):
-        panel_guard(req)
-    # A provider lookup may span many repaints. Re-read on every write,
-    # including process-only targets, without trusting a repaint counter.
-    if req.get("action") == "answer" and visible_question(req) != text:
-        fail("question_changed", "终端画面已变化，请核对后再次选择")
+        panel_guard(req, match)
+    if widget:
+        card = codex_card(widget, match)
+    if req.get("action") == "answer":
+        latest = visible_question(req)
+        if (codex_widget(latest) if widget else latest) != (widget or text):
+            fail("question_changed", "终端画面已变化，请核对后再次选择")
     if panel_guard(quick) != (process, state, seq):
         refuse()
-    card["token"] = identity["digest"](process, req.get("binding"), state, seq, text)
+    card["token"] = identity["digest"](process, req.get("binding"), state, seq,
+                                       widget or text, card.pop("_preview", None))
     return card
 
 
@@ -169,7 +271,19 @@ def answer_question(req):
         fail("question_changed", "提问或当前选项已经变化，请重新选择")
     key = req["value"]
     literal = ""
-    if type(key) is int:
+    if card.get("mode") == "queued":
+        if key != "open":
+            refuse()
+        keys = ["shift+left"]
+    elif key == "back" and card.get("mode") == "expanded":
+        keys = ["shift+right"]
+    elif isinstance(key, dict) and card.get("editable"):
+        literal = key.get("draft")
+        if (not isinstance(literal, str) or not literal.strip() or len(literal.encode()) > 2048
+                or any(not c.isprintable() and c not in "\u3000\u00a0\u200d" for c in literal)):
+            refuse()
+        keys = []
+    elif type(key) is int:
         if not 0 <= key < len(card["options"]) or card["selected"] < 0:
             refuse()
         distance = key - card["selected"]
@@ -178,6 +292,8 @@ def answer_question(req):
         # Navigation must never submit. Repaint and let the user confirm
         # the actual cursor, even if the TUI wraps or skips a disabled row.
         keys = ["down" if distance > 0 else "up"] * abs(distance)
+    elif card.get("mode") == "expanded" and (key != "enter" or card.get("editable")):
+        refuse()
     elif key in ("y", "n") and card.get("yesNo"):
         keys, literal = [], key
     elif key in ("up", "down", "left", "right", "tab", "esc", "enter", "space"):

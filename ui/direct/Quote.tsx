@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Check, Copy, Quote, Undo2 } from 'lucide-react';
-import { SessionDialog } from './SessionDialog';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Copy, Quote, Undo2 } from 'lucide-react';
 import { copyText, showNotice } from '../lib/clipboard';
 
 export function useQuote(field:RefObject<HTMLTextAreaElement>,key:string,text:string,update:(text:string)=>void){
@@ -84,52 +83,4 @@ export function QuoteMenu({feed,insert}:{feed:RefObject<HTMLElement>;insert:(tex
     <button type="button" onClick={()=>{clear();insert(info.text)}}><Quote size={16}/>引用</button>
     <button type="button" onClick={async()=>{clear();if(await copyText(info.text))showNotice('已复制选中文字')}}><Copy size={16}/>复制</button>
   </div>;
-}
-
-// A tap-only alternative for touch WebViews whose selection toolbar covers
-// the popup. Keep source offsets so adjacent selections preserve whitespace.
-export function QuotePicker({text:source,insert,close}:{text:string;insert:(s:string)=>boolean;close:()=>void}){
-  // Fence delimiters are formatting, and an inline image's base64 bytes
-  // would otherwise turn the picker into a very long, unusable text block.
-  const text=useMemo(()=>source.replace(/^ {0,3}(?:```+|~~~+)[\w+.-]*[ \t]*$/gm,'')
-    .replace(/!\[([^\]\n]*)\]\(data:image\/[\w.+-]+;base64,[a-zA-Z0-9+/=]+\)/g,'[图片 $1]'),[source]);
-  const parts=useMemo(()=>{
-    const rows:{start:number;end:number}[]=[];
-    for(const m of text.matchAll(/[^\n。！？]*[。！？]+|[^\n。！？]+/gu)){
-      if(!m[0].trim())continue;
-      const start=m.index!;
-      rows.push({start,end:start+m[0].length});
-      if(rows.length===400){rows[399].end=text.length;break}
-    }
-    return rows;
-  },[text]);
-  const [selected,setSelected]=useState<Set<number>>(new Set());
-  const [error,setError]=useState(false);
-  const all=selected.size===parts.length;
-  function update(next:Set<number>){setSelected(next);setError(false)}
-  function confirm(){
-    let value='',last=-2;
-    parts.forEach(({start,end},i)=>{
-      if(!selected.has(i))return;
-      if(last>=0)value+=last===i-1?text.slice(parts[last].end,start):'\n';
-      value+=text.slice(start,end);
-      last=i;
-    });
-    if(insert(value))close();else setError(true);
-  }
-  return <SessionDialog label="选段引用" close={close}>
-    <div className="hd-quote-head"><strong>选段引用</strong>
-      <button onClick={()=>update(new Set(all?[]:parts.keys()))}>{all?'清空':'全选'}</button></div>
-    <p>点选要引用的内容，加入草稿后可继续编辑。</p>
-    <div className="hd-quote-lines">{parts.map(({start,end},i)=>
-      <button key={start} aria-pressed={selected.has(i)} onClick={()=>{
-        const next=new Set(selected);
-        if(!next.delete(i))next.add(i);
-        update(next);
-      }}><span>{selected.has(i)&&<Check size={14}/>}</span>{text.slice(start,end)}</button>
-    )}</div>
-    {error&&<div role="alert">无法加入草稿，请缩短引用或检查当前会话。</div>}
-    <footer><button onClick={close}>取消</button>
-      <button disabled={!selected.size} onClick={confirm}>加入草稿{selected.size?' · '+selected.size:''}</button></footer>
-  </SessionDialog>;
 }
