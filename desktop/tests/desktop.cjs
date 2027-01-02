@@ -793,12 +793,17 @@ async function outputs(page) {
   await draft(page).fill('原来的草稿')
   const code=page.locator('.hd-message pre').filter({hasText:'第一行'})
   await code.scrollIntoViewIfNeeded()
-  const select=()=>code.evaluate(el=>{
+  const select=(undo=false)=>code.evaluate(async(el,undo)=>{
+    if(undo){
+      // Select in the same frame as undo, before any deferred caret work.
+      document.querySelector('button.hd-unquote').click()
+      await Promise.resolve()
+    }
     const r=document.createRange()
     r.selectNodeContents(el)
     getSelection().removeAllRanges()
     getSelection().addRange(r)
-  })
+  },undo)
   await select()
   await button(page,'引用').waitFor()
   await snapshot(page,'quote')
@@ -815,9 +820,10 @@ async function outputs(page) {
   await snapshot(page,'quote-picker')
   await button(page,'加入草稿 · 2').click()
   assert.equal(await draft(page).inputValue(),'原来的草稿\n> 第一行\n> 第二行\n\n')
-  await button(page,'撤销引用').click()
+  await select(true)
   assert.equal(await draft(page).inputValue(),'原来的草稿')
-  await select()
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  assert.equal(await page.evaluate(()=>getSelection().toString().trimEnd()),'第一行\n第二行')
   await page.locator('.hd-selection button').last().click()
   await page.getByText('已复制选中文字').waitFor()
   assert.equal((await calls(page,'herdr_preview_file')).length,0)
@@ -2340,7 +2346,7 @@ async function mockDevice(browser,origin,name,errors,projects) {
 async function main() {
   console.log('Mock screenshots:',out)
   const {preview}=await import('vite')
-  // Use native CSP for worker blocking. Playwright's injected service-worker
+  // Exercise the bundled CSP. Playwright's injected service-worker
   // shim itself tries to access forbidden storage in opaque preview frames.
   const {security}=require('../src-tauri/tauri.conf.json').app
   assert(security.dangerousDisableAssetCspModification.includes('style-src'))

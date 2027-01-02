@@ -279,7 +279,7 @@ internal class DirectBridge(private val activity: MainActivity) {
     val size = data.length / 4 * 3 - data.takeLast(2).count { it == '=' }
     val limit = (if (mime == "text/html") 2 else 8) * 1024 * 1024
     if (data.length % 4 != 0 || size !in 1..limit) return false
-    val label = name.substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_- " }.take(80)
+    val label = name.substringBeforeLast('.').filter { it.isLetterOrDigit() || it in "_- " }.take(80).trim().ifEmpty { "file" }
     activity.runOnUiThread {
       if (view == null || activity.isDestroyed || activity.isFinishing) return@runOnUiThread
       if (pendingExport.body != null) {

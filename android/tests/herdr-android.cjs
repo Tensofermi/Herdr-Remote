@@ -2084,7 +2084,7 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
   process.chdir(client)
   console.log('Screenshots and results:',outDir)
   const vite = await import('vite')
-  // Block workers without injecting a serviceWorker shim into sandboxed frames.
+  // Exercise the bundled CSP without injecting a serviceWorker shim into sandboxed frames.
   const {security}=require('../src-tauri/tauri.conf.json').app
   assert(security.dangerousDisableAssetCspModification.includes('style-src'))
   const policy=prod?security.csp:security.devCsp

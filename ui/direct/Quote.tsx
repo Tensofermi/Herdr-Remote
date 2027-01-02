@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Check, Copy, Quote, Undo2 } from 'lucide-react';
 import { SessionDialog } from './SessionDialog';
 import { copyText, showNotice } from '../lib/clipboard';
@@ -8,17 +8,24 @@ export function useQuote(field:RefObject<HTMLTextAreaElement>,key:string,text:st
   useEffect(()=>{
     if(last&&(last.key!==key||last.after!==text))setLast(undefined);
   },[last,key,text]);
+  // Position the caret as React commits the draft. A deferred frame can
+  // otherwise erase a new selection made immediately after undo.
+  const pending=useRef<{key:string;field:HTMLTextAreaElement;value:string}>();
+  useLayoutEffect(()=>{
+    const action=pending.current;
+    pending.current=undefined;
+    const el=field.current;
+    if(!el||!action||action.key!==key||action.field!==el||action.value!==text||
+      el.value!==text||el.disabled||el.readOnly)return;
+    el.focus({preventScroll:true});
+    el.setSelectionRange(text.length,text.length);
+    el.scrollTop=el.scrollHeight;
+  },[field,key,text]);
   function write(value:string){
     const el=field.current;
     if(!el||el.disabled||el.readOnly)return false;
+    pending.current={key,field:el,value};
     update(value);
-    el.focus({preventScroll:true});
-    requestAnimationFrame(()=>{
-      if(field.current!==el||el.value!==value)return;
-      if(document.activeElement===document.body)el.focus({preventScroll:true});
-      el.setSelectionRange(value.length,value.length);
-      el.scrollTop=el.scrollHeight;
-    });
     return true;
   }
   const insert=(selection:string)=>{
