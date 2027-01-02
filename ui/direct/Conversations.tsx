@@ -25,6 +25,8 @@ import {
 } from './historyPages';
 import { Outline } from './Outline';
 import type { SizeProps } from './FontSize';
+import type { Connection } from './connection';
+import { Question, agentAddress } from './Question';
 import { LiveOutput } from './LiveOutput';
 import { SpeechButton } from './Speech';
 import { stopSpeech } from './speechPlayer';
@@ -48,9 +50,8 @@ export const label = (p:Pane, fallback = original(p)) => p.sharedName || localNo
 
 // A closed SSH channel can deliver a late reply before React commits the
 // reconnect render. Check the live transport even in that same event loop turn.
-export function useAgents(gen: number, isCurrent: () => boolean) {
-  // Direct mode belongs to one SSH connection only, never to a pane. A
-  // reconnect must require another explicit choice to enable PTY input.
+export function useAgents(gen: number, isCurrent: () => boolean, transport: {current:Connection|undefined}) {
+  // Both terminal modes require a fresh choice after reconnecting.
   const [directGen, setDirectGen] = useState(0);
   const direct = !!gen && gen===directGen;
   const [rows, setList] = useState<Pane[]>([]);
@@ -86,38 +87,72 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   }
   const current=list.find(p=>selectedPane(p,selected));
   const waiting=!!current&&awaitingIdentity(current);
+  const [asking,setAsking]=useState(false);
   const [manual,setManual]=useState(0);
   const [locating,setLocating]=useState(0);
   const locatingNow=!!gen&&locating===gen;
-  // Both entries use the same interactive PTY. Only the conversation shortcut
-  // moves focus, once, and only after an explicit click on a verified target.
+  const panelNode=useRef<HTMLDivElement>(null);
+  const pending=useRef<Connection>();
+  const [attached,setAttached]=useState<{gen:number;connection:Connection;pane:Pane}>();
+  const pin=attached?.gen===gen ? attached : undefined;
+  const [failure,fail]=useState('');
+  function detach(){
+    pending.current?.destroy();
+    pending.current=undefined;
+    setAttached(undefined);
+  }
+  useLayoutEffect(()=>()=>{
+    pending.current?.destroy();
+    pending.current=undefined;
+  },[gen]);
   async function openTerminal(){
-    if(!isCurrent()||locatingNow)return;
-    if(!current){enterDirect();return}
-    if(waiting||current.firstPrompt){setManual(gen);return}
+    if(!isCurrent()||locatingNow||pending.current)return;
+    if(!current||current.stale||(!current.agent&&waiting)){
+      fail('未能核对当前终端，请刷新会话后再试。');setManual(gen);return;
+    }
     setLocating(gen);
     try {
-      const args=target(gen,current);
-      await invoke('herdr_focus',args);
-      if(!isCurrent())return;
-      await invoke('herdr_check',{...args,focused:true});
-      if(!isCurrent())return;
-      if(last.current===selected)enterDirect();
-      else setManual(gen);
-    }catch{
-      if(isCurrent())setManual(gen);
+      if(current.agent){
+        const connection=transport.current!.createPane(panelNode.current!,reason=>{
+          if(pending.current!==connection||!isCurrent())return;
+          leaveDirect();
+          window.dispatchEvent(new CustomEvent('herdr-notice',{detail:reason||'会话终端已分离'}));
+        });
+        pending.current=connection;
+        await connection.attachPane(gen,agentAddress(current));
+        if(!isCurrent()||pending.current!==connection)return;
+        if(last.current!==selected)throw Error('已切换会话，请重新打开。');
+        setAttached({gen,connection,pane:current});
+        showDirect();
+      }else{
+        // Bash has no agent.attach endpoint. Only enter after a focused check.
+        const args=target(gen,current);
+        await invoke('herdr_focus',args);
+        if(!isCurrent())return;
+        await invoke('herdr_check',{...args,focused:true});
+        if(!isCurrent())return;
+        if(last.current!==selected)throw Error('已切换会话，请重新打开。');
+        enterDirect();
+      }
+    }catch(e){
+      if(isCurrent()){detach();fail(String(e));setManual(gen)}
     }finally{if(isCurrent())setLocating(0)}
   }
   const terminalDialog=gen!==0&&manual===gen&&<SessionDialog label="手动选择终端" close={()=>setManual(0)}>
     <strong>无法定位当前会话</strong>
-    <p>可以打开 Herdr 当前画面，手动切换面板。请先确认目标，按键会发到屏幕上选中的面板。</p>
+    <p>{failure}</p>
+    <p>也可手动打开共享终端，它可能停在其他面板。请核对画面后再输入。</p>
     <footer><button onClick={()=>setManual(0)}>取消</button><button onClick={enterDirect}>打开 Herdr 终端</button></footer>
   </SessionDialog>;
-  function enterDirect(){
-    if(!isCurrent())return;
+  function showDirect(){
     setManual(0);changes.current.cancel();preview('');setDrawer(false);setDirectGen(gen);
   }
-  function leaveDirect(){ setDirectGen(0); }
+  function enterDirect(){
+    if(!isCurrent())return;
+    detach();showDirect();
+  }
+  function leaveDirect(){ detach();setDirectGen(0); }
+  const panelScreen=<div className={pin?'hd-term hd-pinned':'hd-parked'} hidden={!pin} ref={panelNode}/>;
   function choose(p: Pane) {
     if(!isCurrent())return false;
     leaveDirect();
@@ -248,7 +283,7 @@ export function useAgents(gen: number, isCurrent: () => boolean) {
   const togglePreview=()=>preview(waiting&&!previewing?identity(current):'');
   // Reading a local note from storage doesn't invalidate the parent title.
   const localChanged=()=>setList(rows=>rows.slice());
-  return { gen, list, isCurrent, current, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect, openTerminal, terminalDialog, locatingNow,
+  return { gen, list, isCurrent, current, asking, setAsking, pin, panelScreen, panelNode, viewKey:selected, bookmarks, waiting, previewing, togglePreview, direct, enterDirect, leaveDirect, openTerminal, terminalDialog, locatingNow,
     choose, error, loading, refresh, drawer, setDrawer, localChanged, afterSend, launch, setLaunch, openNew, returnToPrevious };
 }
 type Agents = ReturnType<typeof useAgents>;
@@ -316,18 +351,24 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
     for (const {id} of projects.groups) byProject.set(id, []);
     for (const row of matches) byProject.get(row.group.id)!.push(row);
   }
+  const shared=a.direct&&!a.pin;
+  const activePane=a.pin?.pane||a.current;
+  const isSelected=(p:Pane)=>!shared&&!!activePane&&identity(activePane)===identity(p);
   const renderRows = (items:typeof matches) => items.map(({p,pin,index,group}) => {
     const title = label(p);
+    const active=isSelected(p);
+    const shown=active&&a.asking?{...p,agent_status:'blocked'}:p;
+    const state=a.direct&&p.stale?'':status(shown);
     const {grip,start} = order.controls(index,title);
     return <div className="hd-option" key={identity(p)} onPointerDown={start}
       data-project={projects.grouped ? group.id : undefined} data-order-index={index}>
       {grip}
-      <button disabled={blocked} data-pane-id={p.pane_id} aria-current={!a.direct && a.current && identity(a.current)===identity(p)} onClick={() => select(p)}>
+      <button disabled={blocked} data-pane-id={p.pane_id} aria-current={active} onClick={() => select(p)}>
         {rail?.icon(p)}
         <span className="hd-name" title={title}>{pin&&<Pin size={14}/>}
           {!projects.grouped && p.updatedAt ? <><span>{title}</span><UpdateTime at={p.updatedAt}/></> : title}
         </span>
-        <span className="hd-meta"><StatusDot pane={p}/>{name(p)} · {p.pane_id} <span className="hd-push">{status(p)}</span></span>
+        <span className="hd-meta"><StatusDot pane={shown}/>{name(p)} · {p.pane_id} <span className="hd-push">{active&&a.pin?"会话终端":state}</span></span>
       </button>
       <button className="hd-alias" aria-label={'管理会话 '+p.pane_id} onClick={()=>edit(p)}><MoreHorizontal size={20}/></button>
     </div>;
@@ -372,14 +413,14 @@ export function Sidebar({agents:a, settings, showQuota, select, notice, onClosed
           return <Fragment key={project.id}>
             <ProjectHeader project={project} projects={projects} order={sorting} index={index} start={order.startProject}
               count={members.length} searching={!!query}
-              active={!a.direct && members.some(({p})=>a.current && identity(a.current)===identity(p))}/>
+              active={members.some(({p})=>isSelected(p))}/>
             {!sorting.arranging && (query || !project.collapsed) && renderRows(members)}
           </Fragment>;
         })}
       </div>
       {projects.grouped && !query && <OrderUndo order={sorting}/>}
       {!sorting.arranging && <>
-        <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={a.direct}
+        <button className="hd-direct" type="button" aria-label="Herdr 终端" aria-current={shared}
           disabled={blocked} onClick={terminal} title="直接操作 Herdr，按键发往共享焦点">
           <SquareTerminal size={19}/>终端<small className="hd-push">Herdr · 共享焦点</small>
         </button>
@@ -467,8 +508,8 @@ export function useScrollAfterSend(){
   return {enabled,control};
 }
 
-export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,scrollAfterSend,openTerminal,togglePreview,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,quote,previewing}:{
-  gen:number;pane:Pane;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;togglePreview:()=>void;openNew:()=>void;returnToPrevious:()=>void;
+export function Timeline({gen,pane,onQuestion,bookmarks,refresh,paused:background,posted,scrollAfterSend,openTerminal,togglePreview,openNew,returnToPrevious,outline,closeOutline,font,readingWidth,quote,previewing}:{
+  gen:number;pane:Pane;onQuestion:(active:boolean)=>void;bookmarks:Map<string,Anchor>;refresh:number;paused:boolean;posted:number;scrollAfterSend:boolean;openTerminal:()=>void;togglePreview:()=>void;openNew:()=>void;returnToPrevious:()=>void;
   outline:boolean;closeOutline:()=>void;font:SizeProps;previewing:boolean;
   quote:(text:string)=>boolean;readingWidth?:string;
 }) {
@@ -842,6 +883,8 @@ export function Timeline({gen,pane,bookmarks,refresh,paused:background,posted,sc
         {usable(pane)&&!!turns.length&&!result?.newer&&<LiveOutput gen={gen} pane={pane} paused={paused}/>}
       </div>
     </div>
+    {pane.agent&&!previewing&&!pane.stale&&<Question key={identity(pane)} gen={gen} pane={pane}
+      paused={paused} refresh={refresh} openTerminal={openTerminal} onActive={onQuestion}/>}
     {!paused&&!waiting&&usable(pane)&&<QuoteMenu feed={el} insert={quote}/>}
     {previewing?<LiveOutput gen={gen} pane={pane} paused={paused} screen/>:
     waiting?<div className="hd-recovery">

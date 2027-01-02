@@ -121,7 +121,7 @@ class StatusWatch:
 def dispatch(programs, request, watch):
     operation = request["op"]
     args = request["args"]
-    if operation not in ("panes", "probe", "history", "read") or not isinstance(args, list):
+    if operation not in ("panes", "probe", "history", "read", "question", "guard") or not isinstance(args, list):
         raise ValueError()
     if operation in ("panes", "probe"):
         if len(args) != 1 or not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", args[0]):
@@ -133,7 +133,13 @@ def dispatch(programs, request, watch):
     library = {"__name__": "herdr_identity"}
     exec(programs["identity"], library)
     scope = {"__name__": "herdr_" + operation, "identity": library}
-    exec(programs[operation], scope)
+    exec(programs["read" if operation in ("question", "guard") else operation], scope)
+    if operation in ("question", "guard"):
+        pane, terminal, agent, binding = args
+        target = dict(pane=pane, terminal=terminal, agent=agent, binding=binding or None)
+        if operation == "guard":
+            return scope["panel_guard"](target)[0]
+        return scope["live_question"](target)
     if operation == "panes":
         library["MESSAGE_TIMES"] = watch.message_times
         if "workDirs" in request:
@@ -173,7 +179,7 @@ def run(programs, stream, out, watch):
             result = dispatch(programs, request, watch)
             reply = "+" + json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         except SystemExit as exc:
-            if request["op"] == "read":
+            if request["op"] in ("read", "question", "guard"):
                 reply = "-" + str(exc)
             else:
                 reply = "-" + json.dumps({"code": "history_changed", "message": str(exc)}, ensure_ascii=False)

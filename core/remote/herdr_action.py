@@ -93,6 +93,9 @@ def perform(req):
     fd = os.open(DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if action == "answer":
+            answer_question(req)
+            return
         p = verify(req)
         if not p.get("agent"):
             if action == "focus":

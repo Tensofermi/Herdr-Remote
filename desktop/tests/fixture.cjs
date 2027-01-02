@@ -124,7 +124,7 @@ module.exports = function install({system,blocked,blank}) {
   }
   window.codexPane=panes[0]
   window.codexTurns=turns.get(panes[0].pane_id)
-  window.terminalData = text => emit('data',{gen:state.gen,data:Array.from(new TextEncoder().encode(text))})
+  window.terminalData = (text,gen=state.child||state.gen) => emit('data',{gen,data:Array.from(new TextEncoder().encode(text))})
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{state.copied=text}}})
   let uploadCount = 0
   function handle(cmd,a) {
@@ -168,9 +168,18 @@ module.exports = function install({system,blocked,blank}) {
     }
     if (cmd==='herdr_close') {
       if (state.gen===gen) state.connected=false
+      if (state.child===gen) state.child=0
       return
     }
     if(cmd==='desktop_save_preview') return 'Herdr-'+a.name
+    if(cmd==='herdr_attach'){
+      const t=a.target
+      if(state.failAttach)throw Error('目标已变化')
+      if(!state.connected||a.parent!==state.gen||gen<=state.gen||!panes.some(p=>p.pane_id===t.paneId&&p.terminal_id===t.terminalId&&p.agent===t.agent&&(!t.binding||p.binding===t.binding)))fail('wrong dedicated target')
+      state.child=gen
+      return
+    }
+    if(gen===state.child&&gen>0&&['herdr_write','herdr_resize'].includes(cmd))return
     if (!state.connected || gen!==state.gen) fail(cmd+' used an inactive connection')
     const p = panes.find(x=>x.pane_id===paneId)
     if (!p && (cmd==='herdr_read' || cmd==='herdr_history')) throw new Error('面板已经关闭')
@@ -178,6 +187,13 @@ module.exports = function install({system,blocked,blank}) {
         (!p || p.terminal_id!==terminalId || (p.binding!==binding && !(cmd==='herdr_read'&&binding===null))))
       fail(cmd+' used the wrong target')
     switch (cmd) {
+      case 'herdr_question':
+        return JSON.stringify(state.ask?.paneId===a.target.paneId?state.ask:null)
+      case 'herdr_answer':
+        if(!state.ask||state.ask.paneId!==a.target.paneId||state.ask.token!==a.token)throw Error('question_changed')
+        if(Number.isInteger(a.value)){state.ask.selected=a.value;state.ask.token='c'.repeat(64)}
+        else state.ask=null
+        return
       case 'herdr_projects':
         if(Object.keys(a).length!==2||!a.request)fail('unexpected projects request')
         return window.mockProjects(a.request).catch(e=>fail(e.message))

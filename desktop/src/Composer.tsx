@@ -3,16 +3,16 @@ import { ArrowUp, Paperclip, SendHorizontal, LoaderCircle, CornerDownLeft } from
 import { shellReady, usable, name, type Pane } from '../../ui/direct/Conversations';
 import { AttachmentView, type Draft } from './Media';
 
-type Props={field:RefObject<HTMLTextAreaElement>;undo:ReactNode;pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
+type Props={asking:boolean;field:RefObject<HTMLTextAreaElement>;undo:ReactNode;pane:Pane;draft:Draft;busy:string;update:(d:Draft)=>void;attach:(files:File[])=>void;send:(enter:boolean)=>void};
 function fitDraft(el:HTMLTextAreaElement){
   el.style.height='40px'; // Keep the minimum height while measuring, so the feed cannot jump.
   el.style.height=Math.min(160,Math.max(40,el.scrollHeight))+'px';
 }
-export function Composer({field,undo,pane,draft,busy,update,attach,send}:Props){
+export function Composer({asking,field,undo,pane,draft,busy,update,attach,send}:Props){
   const picker=useRef<HTMLInputElement>(null);
   const shell=shellReady(pane);
   const enabled=usable(pane)||shell;
-  const ready=enabled&&!busy&&!(pane.firstPrompt&&pane.stale)&&(!!draft.text.trim()||!!draft.files.length);
+  const ready=!asking&&enabled&&!busy&&!(pane.firstPrompt&&pane.stale)&&(!!draft.text.trim()||!!draft.files.length);
   useLayoutEffect(()=>fitDraft(field.current!),[draft.text]);
   useLayoutEffect(()=>{
     const el=field.current!;
@@ -49,7 +49,7 @@ export function Composer({field,undo,pane,draft,busy,update,attach,send}:Props){
         {!shell&&!pane.firstPrompt&&<button aria-label="添加附件" title="选择图片或文件，也可以拖入或粘贴截图" disabled={!enabled||!!busy} onClick={()=>picker.current?.click()}>
           <Paperclip size={18}/> 添加附件
         </button>}
-        <small className="tool-tip">{busy||(shell?'命令将直接在服务器上执行':'Shift + Enter 换行')}</small>
+        <small className="tool-tip">{busy||(asking?'请先回答上方问题':shell?'命令将直接在服务器上执行':'Shift + Enter 换行')}</small>
         {!shell&&!pane.firstPrompt&&<button title="粘贴到助手输入框，暂不提交" aria-label="仅粘贴" disabled={!ready} onClick={paste}><SendHorizontal size={16}/>仅粘贴</button>}
         <button className="send" aria-label={shell?'执行':'发送'} disabled={!ready} onClick={()=>send(true)}>{busy?<LoaderCircle size={19} className="spin"/>:shell?<CornerDownLeft size={18}/>:<ArrowUp size={20}/>}</button>
       </div>

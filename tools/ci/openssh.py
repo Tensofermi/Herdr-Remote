@@ -67,7 +67,33 @@ def alias_fixture(home, call):
     panel = reply["result"]["root_pane"]["pane_id"]
     if not re.fullmatch(r"[a-zA-Z0-9:]+", panel):
         raise RuntimeError("Invalid test panel")
-    command = shlex.join([str(home / "claude"), "-I", "-S", "-c", "import time; time.sleep(120)"])
+    (home / "ask.py").write_text(r"""
+import os, select, tty
+tty.setraw(0)
+cursor = 0
+elapsed = 0
+waiting = True
+def draw():
+    print("\x1b[H\x1b[2JWhich test layout?\r\n" +
+          ("  1. Desktop\r\n❯ 2. Phone" if cursor else "❯ 1. Desktop\r\n  2. Phone") +
+          "\r\nEnter to select · Esc to cancel", end="", flush=True)
+draw()
+while True:
+    if waiting and not select.select([0], [], [], .09)[0]:
+        elapsed += 1
+        print(f"\x1b[5;1H⠋ Working ({elapsed}s · esc to interrupt)", end="", flush=True)
+        continue
+    key = os.read(0, 32)
+    if key == b"\x1b[B":
+        cursor = 1
+        draw()
+    elif key == b"\r":
+        waiting = False
+        print("\x1b[H\x1b[2JConfirmed-"+str(cursor), end="", flush=True)
+    elif key == b"K":
+        print("Dedicated-input",end="",flush=True)
+""")
+    command = shlex.join([str(home / "claude"), "-I", "-S", str(home / "ask.py")])
     call(f"herdr pane run {panel} {shlex.quote(command)}")
     wait_for(lambda: json.loads(call(f"herdr pane get {panel}"))["result"]["pane"].get("agent")
              == "claude", "synthetic Claude process")

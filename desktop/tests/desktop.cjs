@@ -598,14 +598,16 @@ async function routing(page) {
   await page.locator('.hd-term .xterm-helper-textarea').focus()
   await page.keyboard.type('pwd')
   await page.waitForFunction(()=>qa.calls.filter(c=>c.cmd==='herdr_write').map(c=>c.data).join('').includes('pwd'))
-  assert.equal((await calls(page,'herdr_focus')).at(-1)?.paneId,'w4:p2')
+  const attached=(await calls(page,'herdr_attach')).at(-1)
+  assert.equal(attached.target.paneId,'w4:p2')
+  assert.equal((await calls(page,'herdr_write')).at(-1).gen,attached.gen)
   await snapshot(page,'terminal')
   await button(page,'返回对话').click()
   await draft(page).waitFor()
   await button(page,'断开连接').click()
   await button(page,'确认断开').click()
   await button(page,'连接 Herdr').waitFor()
-  assert.equal((await calls(page,'herdr_close')).length,1)
+  assert.equal((await calls(page,'herdr_close')).length,2)
 }
 
 async function sessions(page) {
@@ -752,37 +754,76 @@ async function invalid(page) {
 async function focus(page) {
   await connect(page)
   await draft(page).fill('只留在会话里')
-  await hold(page,'herdr_check')
+  await hold(page,'herdr_attach')
   await button(page,'切换到终端').click()
   await held(page)
   await page.keyboard.type('j')
   assert.equal((await calls(page,'herdr_write')).length,0,'no keystrokes while locating')
   await release(page)
   await button(page,'返回对话').waitFor()
-  await page.evaluate(()=>{terminalData('Exit? [y/n]');changeFocus()})
-  await page.locator('.xterm-rows').filter({hasText:'Exit?'}).waitFor()
-  await button(page,'下个面板').click()
+  const child=(await calls(page,'herdr_attach'))[0]
+  assert.equal(child.target.paneId,'w4:p1')
+  assert.equal(await pane(page,1).getAttribute('aria-current'),'true')
+  assert.equal(await button(page,'Herdr 终端').getAttribute('aria-current'),'false')
+  await page.evaluate(()=>{terminalData('Exit? [y/n]');changeFocus();terminalData('Different screen',qa.gen)})
+  await page.locator('.hd-term .xterm-rows').filter({hasText:'Exit?'}).waitFor()
+  assert(!(await page.locator('.hd-term').innerText()).includes('Different screen'))
   await page.evaluate(()=>{
     window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
   })
-  await page.waitForTimeout(2150)
-  assert.equal((await calls(page,'herdr_check')).length,1,'manual focus changes must not bounce back to chat')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(()=>qa.calls.filter(c=>c.cmd==='herdr_write').map(c=>c.data).join('')==='\x02\t\x1b[B\r\x1b')
+  await page.waitForFunction(()=>qa.calls.filter(c=>c.cmd==='herdr_write').map(c=>c.data).join('')==='\x1b[B\r\x1b')
+  assert((await calls(page,'herdr_write')).every(c=>c.gen===child.gen))
   await snapshot(page,'exit-options')
+  await button(page,'切到共享终端').click()
+  assert.equal(await button(page,'Herdr 终端').getAttribute('aria-current'),'true')
+  assert.equal(await pane(page,1).getAttribute('aria-current'),'false')
+  await page.locator('.hd-term .xterm-rows').filter({hasText:'Different screen'}).waitFor()
+  await button(page,'下个面板').click()
+  await waitCall(page,'herdr_write',4)
+  assert.equal((await calls(page,'herdr_write')).at(-1).gen,child.parent)
   await button(page,'返回对话').click()
   assert.equal(await draft(page).inputValue(),'只留在会话里')
-  await hold(page,'herdr_focus')
+  await page.waitForFunction(()=>!qa.child)
+  await page.evaluate(()=>qa.failAttach=true)
   await button(page,'切换到终端').click()
-  await held(page)
-  await page.evaluate(()=>changeFocus())
-  await release(page)
+  await page.getByRole('dialog',{name:'手动选择终端'}).waitFor()
+  assert(!await page.locator('.hd-term').isVisible())
   await button(page,'打开 Herdr 终端').click()
   await button(page,'返回对话').waitFor()
-  assert.equal((await calls(page,'herdr_focus')).length,2)
+  assert.equal((await calls(page,'herdr_focus')).length,0)
+}
+
+async function ask(page) {
+  await connect(page)
+  await draft(page).fill('保留这条草稿')
+  await page.evaluate(()=>{qa.ask={paneId:'w4:p1',token:'a'.repeat(64),title:'请先选择要验证的布局',options:['桌面端','手机端','两端都验证'],selected:0,hint:'Enter to select · Esc to cancel',screen:'选择要验证的布局'}})
+  await button(page,'刷新').click()
+  const card=page.getByRole('region',{name:'待回答的问题'})
+  await card.getByText('手机端').click()
+  await card.locator('[aria-pressed=true]').filter({hasText:'手机端'}).waitFor()
+  assert(await button(page,'发送').isDisabled())
+  assert(await button(page,'仅粘贴').isDisabled())
+  await snapshot(page,'question')
+  assert.deepEqual((await calls(page,'herdr_answer')).map(c=>c.value),[1])
+  await button(page,'确认选择').click()
+  await card.waitFor({state:'detached'})
+  const answers=await calls(page,'herdr_answer')
+  assert.deepEqual(answers.map(c=>c.value),[1,'enter'])
+  assert.notEqual(answers[0].token,answers[1].token)
+  assert(answers.every(c=>c.target.paneId==='w4:p1'))
+  assert.equal(await draft(page).inputValue(),'保留这条草稿')
+  for(const cmd of ['herdr_send','herdr_write','herdr_focus','herdr_attach'])assert.equal((await calls(page,cmd)).length,0)
+  await page.evaluate(()=>{qa.ask={paneId:'w4:p1',token:'e'.repeat(64),title:'',options:[],selected:-1,hint:'',screen:'Continue? [Y/n]'}})
+  await button(page,'刷新').click()
+  await card.getByText('Continue? [Y/n]').waitFor()
+  await button(card,'更多').click()
+  await button(card,'空格').waitFor()
+  await pane(page,2).click()
+  await card.waitFor({state:'detached'})
 }
 
 async function outputs(page) {
@@ -993,7 +1034,8 @@ async function identityRecovery(page) {
   await button(page,'刷新列表').click()
   await page.getByText(/会话 ID 暂未确认/).waitFor()
   await button(page,'切换到终端').click()
-  await page.getByRole('dialog',{name:'手动选择终端'}).getByText('取消').click()
+  await button(page,'返回对话').click()
+  assert.equal((await calls(page,'herdr_attach')).at(-1).target.binding,null)
   await page.locator('.hd-rechecking').click()
   await page.locator('.hd-readonly pre').filter({hasText:'w4:p1'}).waitFor()
   assert((await calls(page,'herdr_read')).every(x=>x.binding===null&&x.paneId==='w4:p1'))
@@ -1006,12 +1048,12 @@ async function identityRecovery(page) {
   assert.equal(await feed.evaluate(el=>el.scrollTop),top)
   for (const cmd of ['herdr_send','herdr_focus','herdr_write','herdr_upload_file','herdr_key'])
     assert.equal((await calls(page,cmd)).length,0,cmd)
-  // Only an explicit tap after successful identification may enter raw mode.
+  // A dedicated terminal never moves the shared focus.
   await button(page,'切换到终端').click()
-  await waitCall(page,'herdr_check')
+  await waitCall(page,'herdr_attach',2)
   await button(page,'返回对话').click()
   await feed.locator('.katex').first().waitFor()
-  assert.equal((await calls(page,'herdr_focus')).length,1)
+  assert.equal((await calls(page,'herdr_focus')).length,0)
   await page.evaluate(()=>{codexPane.binding=null;codexPane.sessionId=null})
   await button(page,'刷新列表').click()
   await page.locator('.hd-rechecking').waitFor()
@@ -1029,7 +1071,7 @@ async function identityRecovery(page) {
   await button(page,'刷新列表').click()
   await page.locator('.hd-rechecking').click()
   await page.locator('.hd-readonly pre').filter({hasText:'w4:p1'}).waitFor()
-  assert.equal((await calls(page,'herdr_focus')).length,1,'unidentified shells are read-only')
+  assert.equal((await calls(page,'herdr_focus')).length,0,'unidentified shells are read-only')
 }
 
 async function newThread(page,agent) {
@@ -2362,7 +2404,7 @@ async function main() {
     const cases=[
       ['servers',servers],['diagnostics',diagnostics],['reading',reading],['device',device],['routing',routing],['sessions',sessions],
       ['attachments',attachments],['switch',p=>interrupted(p,false)],['disconnect',p=>interrupted(p,true)],
-      ['invalid',invalid],['outputs',outputs],['focus',focus],['direct',directTerminal],['identity-recovery',identityRecovery],
+      ['invalid',invalid],['outputs',outputs],['focus',focus],['question',ask],['direct',directTerminal],['identity-recovery',identityRecovery],
       ...['codex','agy','claude'].map(agent=>['new-thread-'+agent,page=>newThread(page,agent)]),
       ['agent-status',agentStatus],['timeline',timeline],['agy-inline-code',agyInlineCode],['busy-turn',busyTurn],['parts',parts],
       ['speech',require('./speech.cjs')],['host-rotation',hostRotation],['system-keys',systemKeys],

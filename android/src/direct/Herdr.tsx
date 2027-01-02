@@ -76,11 +76,13 @@ export default function Herdr() {
   const online = link.state === 'online';
   const connecting = link.state === 'opening' || link.state === 'retry';
   const liveGen=online ? link.gen : 0;
-  const agents = useAgents(liveGen,()=>!!ssh.current?.isCurrent(liveGen));
+  const agents = useAgents(liveGen,()=>!!ssh.current?.isCurrent(liveGen),ssh);
   const quota = useQuota(liveGen,agents.isCurrent);
   const recovery=useLaunchRecovery(liveGen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane = agents.current;
   const terminal=agents.direct;
+  const pin=agents.pin;
+  const terminalHost=pin?.connection||ssh.current;
   useEffect(()=>{if(terminal)setNote('')},[terminal]);
   const darkTerminal=terminal && online && !settings && !reader;
   useEffect(()=>{
@@ -98,7 +100,7 @@ export default function Herdr() {
   const [previousKey,setPreviousKey]=useState(()=>native?.previousPublicKey?.()||'');
   const keyError=keyState==='invalid'||keyState==='locked'||keyState==='unavailable';
   const selected=pane&&!agents.waiting?identity(pane):'';
-  const id = terminal ? 'direct/'+liveGen+'/'+agents.viewKey : selected;
+  const id = terminal ? 'direct/'+liveGen+'/'+(pin?'agent/':'shared/')+agents.viewKey : selected;
   const showOutline = !!id && outlineFor===id && !agents.drawer && online && !terminal && !settings;
   useEffect(()=>{
     if (!showOutline && outlineFor) setOutlineFor('');
@@ -123,7 +125,7 @@ export default function Herdr() {
   }
   function removeDrafts(key:string) {
     setDrafts(d=>Object.fromEntries(Object.entries(d).filter(([id])=>
-      !id.startsWith(key+'/')&&!id.startsWith('direct/'+liveGen+'/'+key+'/'))));
+      !id.startsWith(key+'/')&&!['shared','agent'].some(kind=>id.startsWith('direct/'+liveGen+'/'+kind+'/'+key+'/')))));
   }
   const occupied = !online || !!sending || picking || agents.locatingNow || voicing;
   const blocked = occupied || typing;
@@ -160,7 +162,7 @@ export default function Herdr() {
     void agents.openTerminal();
   }
   function leaveTerminal(){
-    ssh.current?.term.blur();
+    terminalHost?.term.blur();
     setMenu(false);
     agents.leaveDirect();
     if(!pane)agents.setDrawer(true);
@@ -287,9 +289,9 @@ export default function Herdr() {
     el.style.height = Math.min(114, el.scrollHeight) + 'px';
   }, [text, online, id]);
   useEffect(() => {
-    const c = ssh.current;
+    const c = terminalHost;
     if (c) { c.term.options.fontSize = font; c.resize(); }
-  }, [font, online, reader, settings, terminal]);
+  }, [font, online, reader, settings, terminal, terminalHost]);
 
   async function generate(replace=false) {
     if (!native || working || (pub&&!replace)) return;
@@ -308,21 +310,21 @@ export default function Herdr() {
     else notify('复制失败，请长按下方公钥手动复制');
   }
   async function send(enter: boolean) {
-    const c = ssh.current;
+    const c = terminal ? terminalHost : ssh.current;
     if (composeLocked || !c || (!terminal&&!pane) || !id || inSend.current || keysLane.current.count>0 ||
         (terminal&&images.length>0) ||
         (!terminal&&!usable(pane)&&!commandLine) || (!text.trim() && !images.length)) return;
     if(!terminal&&pane?.firstPrompt&&(!enter||pane.stale||images.length||text.trimStart().startsWith('/'))){
       notify('请先发送一条普通文字消息，或刷新会话状态');return;
     }
-    if(!terminal&&pane?.agent_status==='blocked'){notify('该面板正在等待确认，请打开终端回答');return;}
+    if(!terminal&&(agents.asking||pane?.agent_status==='blocked')){notify('该面板正在等待确认，请先回答当前问题');return;}
     if(commandLine&&(!enter||images.length||/[\r\n\t]/.test(text))){
       notify('这里只能发送单行命令。多行输入请打开原始终端');return;
     }
     if(!terminal&&!enter&&text.includes('\t')){
       notify('仅粘贴时不支持 Tab，请改用发送或先转为空格');return;
     }
-    const gen=link.gen, ticket=++sendToken.current;
+    const gen=terminal?c.generation:link.gen, ticket=++sendToken.current;
     const current=()=>sendToken.current===ticket && c.isCurrent(gen) && active.current===id;
     const guard=()=>{if(!current())throw new Error('会话已变化');};
     inSend.current=true;
@@ -349,8 +351,7 @@ export default function Herdr() {
     try {
       if(terminal){
         paste(text,c.term.modes.bracketedPasteMode);
-        // Both entries operate the visible PTY. Never upload media or look
-        // up a pane when sending explicitly composed terminal text.
+        // Each PTY owns its screen, keyboard queue and draft.
         await c.pasteToTerminal(gen,text,enter,current);
       } else {
         const data=await content();guard();
@@ -403,15 +404,15 @@ export default function Herdr() {
       }}>
       {terminal ? <header className="hd-row">
         <button aria-label="返回对话" disabled={blocked} onClick={leaveTerminal}><ArrowLeft size={20}/> 对话</button>
-        <div className="hd-direct-host"><strong>Herdr · 共享焦点</strong><small>{serverLabel()}</small></div>
-        <button className="hd-push" disabled={!!sending} aria-label="Herdr 快捷操作" onClick={() => setMenu(true)}><PanelsTopLeft size={19}/></button>
+        <div className="hd-direct-host"><strong>{pin?label(pin.pane,name(pin.pane)):"Herdr · 共享焦点"}</strong><small>{pin?"会话终端 · "+pin.pane.pane_id:serverLabel()}</small></div>
+        {pin?<button className="hd-push" disabled={blocked} onClick={directTerminal}>共享终端</button>:<button className="hd-push" disabled={!!sending} aria-label="Herdr 快捷操作" onClick={() => setMenu(true)}><PanelsTopLeft size={19}/></button>}
         <button aria-label="连接设置" disabled={!!sending} onClick={() => setSettings(true)}><Settings2 size={20}/></button>
       </header>:
         <nav className="hd-mobilebar">
           <button className="hd-circle" aria-label="打开会话列表" disabled={blocked} onClick={openList}><Menu size={22}/></button>
           <button className="hd-current" aria-label="选择会话" disabled={blocked} onClick={openList}>
             <b><span>{pane?label(pane,name(pane)):appTitle}</span><ChevronDown size={14}/></b>
-            <small>{pane?<><StatusDot pane={pane}/>{pane.pane_id} · {status(pane)}</>:serverLabel()}</small>
+            <small>{pane?<><StatusDot pane={agents.asking?{...pane,agent_status:"blocked"}:pane}/>{pane.pane_id} · {agents.asking?"等待回答":status(pane)}</>:serverLabel()}</small>
           </button>
           <div className="hd-tools">
             <button aria-label="刷新" onClick={()=>{setRefresh(n=>n+1);void agents.refresh();}}><RefreshCw size={18}/></button>
@@ -423,15 +424,16 @@ export default function Herdr() {
           </div>
         </nav>}
       {agents.terminalDialog}
-      {online&&pane?<Timeline quote={quote.insert} key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
+      {online&&pane?<Timeline onQuestion={agents.setAsking} quote={quote.insert} key={link.gen+'/'+agents.viewKey} gen={link.gen} pane={pane} bookmarks={agents.bookmarks} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
         openTerminal={openTerminal} togglePreview={agents.togglePreview} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} paused={terminal||agents.drawer||settings||blocked||quotaOpen||showOutline} previewing={agents.previewing}
         outline={showOutline} closeOutline={()=>setOutlineFor('')} font={reading}/> :
         !terminal&&<div className="hd-empty"><p>{agents.error||'正在获取会话…'}</p><button onClick={openList}>查看会话列表</button></div>}
-      <div className="hd-term" ref={node}/>
+      <div className={pin?"hd-parked":"hd-term"} ref={node} hidden={!!pin}/>
+      {agents.panelScreen}
       {terminal && <div className="hd-keys">
-        <button aria-label="终端键盘" disabled={!!sending} onClick={() => ssh.current?.term.focus()}><Keyboard size={19}/></button>
+        <button aria-label="终端键盘" disabled={!!sending} onClick={() => terminalHost?.term.focus()}><Keyboard size={19}/></button>
         {keys.map(([label, data, Icon]) => <button key={label} aria-label={label}
-          onMouseDown={e => e.preventDefault()} disabled={!!sending} onClick={() => ssh.current?.key(data)}>
+          onMouseDown={e => e.preventDefault()} disabled={!!sending} onClick={() => terminalHost?.key(data)}>
           {Icon ? <Icon size={17}/> : label}</button>)}
       </div>}
       {!terminal&&extra&&!pane?.firstPrompt&&usable(pane)&&<div className="hd-keys">
@@ -454,10 +456,10 @@ export default function Herdr() {
         }}><ImagePlus size={21}/></button>}
         <button aria-label="语音输入" disabled={composeLocked} onClick={() => startMedia('voice')}><Mic size={21}/></button>
         </>}
-        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={terminal?'发到屏幕上选中的面板':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
+        <textarea key={draftKey} aria-label="输入草稿" rows={1} ref={draft} placeholder={pin?'发到 '+pin.pane.pane_id:terminal?'发到屏幕上选中的面板':agents.waiting?'正在核对会话':pane?.firstPrompt?'新对话的第一条消息':commandLine?'输入单行命令':pane?'回复 '+name(pane):''} value={text}
           readOnly={!!sending||agents.locatingNow||(!terminal&&agents.waiting)} onChange={e => setText(e.target.value)} />
-        {!commandLine&&(terminal || !pane?.firstPrompt&&(text || images.length>0)) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
-        <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
+        {!commandLine&&(terminal || !pane?.firstPrompt&&(text || images.length>0)) && <button aria-label="仅粘贴，不回车" disabled={composeLocked || (!terminal&&agents.asking) || (!text.trim() && !images.length)} onClick={() => send(false)}><ClipboardPaste size={18}/></button>}
+        <button className={'hd-send'+(commandLine?' hd-execute':'')} aria-label="发送并回车" disabled={composeLocked || (!terminal&&agents.asking) || (!text.trim() && !images.length)} onClick={() => send(true)}>{commandLine?'执行':<ArrowUp size={21}/>}</button>
       </div>}
       {online && agents.drawer && !terminal && <Sidebar key={link.gen} agents={agents} select={choose} notice={notify}
         showQuota={()=>setQuotaOpen(true)}

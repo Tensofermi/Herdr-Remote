@@ -2,7 +2,8 @@
 #![cfg(target_os = "linux")]
 
 use herdr_core::{
-    probe, test_connection, DeviceSecret, Profile, RenameRequest, Sessions, TerminalEvents,
+    probe, test_connection, AgentTarget, DeviceSecret, Profile, RenameRequest, Sessions,
+    TerminalEvents,
 };
 use serde_json::{json, Value};
 use std::{
@@ -249,6 +250,93 @@ async fn openssh_herdr() {
     println!("PASS project-only HTML over SSH and stable message time after renaming");
     assert_eq!(panel(&second, &id).await["focused"], true);
     println!("PASS two devices rename, check history, reject stale edits and clear without switching focus");
+
+    let target = AgentTarget {
+        pane_id: pane["pane_id"].as_str().unwrap().into(),
+        terminal_id: pane["terminal_id"].as_str().unwrap().into(),
+        agent: "claude".into(),
+        binding: Some(pane["binding"].as_str().unwrap().into()),
+    };
+    let question =
+        |t| async { serde_json::from_str::<Value>(&first.question(1, t).await.unwrap()).unwrap() };
+    let card = question(target.clone()).await;
+    assert_eq!(card["options"], json!(["Desktop", "Phone"]));
+    let old = card["token"].as_str().unwrap();
+    sleep(Duration::from_millis(300)).await;
+    let refreshed = question(target.clone()).await;
+    assert_eq!(refreshed["token"], old, "status redraw invalidated menu");
+    first
+        .answer(1, target.clone(), old.into(), json!(1))
+        .await
+        .unwrap();
+    screen(&second, &target.pane_id, &target.terminal_id, "❯ 2. Phone").await;
+    assert!(first
+        .answer(1, target.clone(), old.into(), json!("enter"))
+        .await
+        .unwrap_err()
+        .contains("question_changed"));
+    let current = question(target.clone()).await;
+    assert_eq!(current["selected"], 1);
+    first
+        .answer(
+            1,
+            target.clone(),
+            current["token"].as_str().unwrap().into(),
+            json!("enter"),
+        )
+        .await
+        .unwrap();
+    screen(&second, &target.pane_id, &target.terminal_id, "Confirmed-1").await;
+    assert!(question(target.clone()).await.is_null());
+    println!("PASS live choices, cursor recheck, stale confirmation rejection and targeted Enter");
+    let dedicated = Events::default();
+    first
+        .attach(dedicated.clone(), 1, 2, target.clone(), 90, 30)
+        .await
+        .unwrap();
+    dedicated.visible("Confirmed-1").await;
+    assert_eq!(panel(&second, &id).await["focused"], true);
+    first.resize(2, 64, 24).unwrap();
+    assert!(second
+        .attach(Events::default(), 1, 2, target.clone(), 80, 30)
+        .await
+        .is_err());
+    first.write(2, "K".into()).await.unwrap();
+    dedicated.visible("Dedicated-input").await;
+    screen(
+        &second,
+        &target.pane_id,
+        &target.terminal_id,
+        "Dedicated-input",
+    )
+    .await;
+    assert_eq!(panel(&second, &id).await["focused"], true);
+    // Simulate /new in the same still-running foreground process.
+    let entry = fs::read_dir(".claude/sessions")
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = fs::read_to_string(&entry).unwrap();
+    let mut registration: Value = serde_json::from_str(&original).unwrap();
+    registration["sessionId"] = json!("10000000-1234-4abc-8123-000000000002");
+    fs::write(&entry, registration.to_string()).unwrap();
+    for _ in 0..60 {
+        if first.resize(2, 80, 24).is_err() {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        first.resize(2, 80, 24).is_err(),
+        "old keyboard should have detached"
+    );
+    assert!(first.write(2, "K".into()).await.is_err());
+    fs::write(entry, original).unwrap();
+    println!("PASS menu timer redraw, resize, refusal to take over, detach after session change");
+    first.ping(1).await.unwrap();
+    println!("PASS dedicated Agent screen and keyboard with a different shared terminal focused");
 
     let starts = fs::metadata("python-starts").unwrap().len();
     assert!(starts > 0);

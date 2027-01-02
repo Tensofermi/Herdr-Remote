@@ -58,12 +58,14 @@ function App(){
   const sidebar=useFontSize('sidebar',14);
   const online=link.state==='online';
   const gen=online?link.gen:0;
-  const agents=useAgents(gen,()=>!!ssh.current?.isCurrent(gen));
+  const agents=useAgents(gen,()=>!!ssh.current?.isCurrent(gen),ssh);
   const quota=useQuota(gen,agents.isCurrent);
   const recovery=useLaunchRecovery(gen,agents.refresh,()=>agents.setDrawer(true),agents.isCurrent);
   const pane=agents.current;
   const id=pane&&!agents.waiting?identity(pane):'';
   const direct=agents.direct;
+  const pin=agents.pin;
+  const terminalHost=pin?.connection||ssh.current;
   const current=useRef(id);current.current=id;
   const visible=!!id&&outline===id&&!direct;
   const blocked=!!busy||!online||agents.locatingNow;
@@ -87,18 +89,18 @@ function App(){
     return ()=>{window.removeEventListener('herdr-notice',notice);clearTimeout(timer.current);c.destroy()};
   },[tell]);
   useEffect(()=>{
-    if(!ssh.current)return;
-    ssh.current.term.options.fontSize=termSize;
-    ssh.current.resize();
-  },[direct,termSize,gen]);
+    if(!terminalHost)return;
+    terminalHost.term.options.fontSize=termSize;
+    terminalHost.resize();
+  },[direct,termSize,gen,terminalHost]);
   useEffect(()=>{
-    const c=ssh.current;
+    const c=terminalHost;
     if(!c)return;
     if(direct)show('');
-    const screen=c.term,container=node.current!;
+    const screen=c.term,container=(pin?agents.panelNode:node).current!;
     const pause=()=>{container.inert=true;screen.blur()};
     const resume=()=>{
-      if(document.hidden||!direct||dialog||!c.isCurrent(gen)){pause();return}
+      if(document.hidden||!direct||dialog||!c.isCurrent(pin?c.generation:gen)){pause();return}
       container.inert=false;
       if(!document.querySelector('.hs-sheet,.hd-edit')&&!document.activeElement?.matches('input,textarea,select'))screen.focus();
     };
@@ -112,7 +114,7 @@ function App(){
       document.removeEventListener('visibilitychange',resume);
       if(c.term===screen)pause();
     };
-  },[gen,direct,dialog]);
+  },[gen,direct,dialog,pin,terminalHost]);
   useEffect(()=>{if(outline&&outline!==id)index('')},[id,outline]);
   useEffect(()=>{
     function shortcuts(e:KeyboardEvent){
@@ -181,11 +183,11 @@ function App(){
   }
   function directTerminal(){
     if(blocked||lock.current||!ssh.current?.isCurrent(gen))return;
-    if(direct){ssh.current.term.focus();return;}
+    if(direct&&!pin){ssh.current.term.focus();return;}
     index('');agents.enterDirect();
   }
   function terminal(){
-    if(direct){ssh.current?.term.blur();agents.leaveDirect();return}
+    if(direct){terminalHost?.term.blur();agents.leaveDirect();return}
     if(blocked||lock.current)return;
     if(agents.previewing){agents.togglePreview();return}
     index('');void agents.openTerminal();
@@ -200,7 +202,7 @@ function App(){
     if(pane.firstPrompt&&(!enter||pane.stale||draft.files.length||draft.text.trimStart().startsWith('/'))){
       tell('请先发送一条普通文字消息，或刷新会话状态');return;
     }
-    if(pane.agent_status==='blocked'){tell('助手正在等待确认，请先打开原始终端');return}
+    if(agents.asking||pane.agent_status==='blocked'){tell('助手正在等待确认，请先回答当前问题');return}
     if(!enter&&draft.text.includes('\t')){
       tell('仅粘贴时不支持 Tab，请改用发送或先转为空格');return;
     }
@@ -238,9 +240,9 @@ function App(){
     <main className={'center'+(direct?' raw':'')} hidden={!online}
       style={{'--reader-width':width.measure} as CSSProperties}>
       {online&&<header className="topbar">
-        <div className="subject"><h2>{direct?'Herdr 终端':pane?label(pane):'默认会话'}</h2>
-          {direct?<span>共享焦点 · {serverLabel()}</span>:
-            pane&&<span><StatusDot pane={pane}/>{name(pane)}　{pane.pane_id} · {status(pane)}</span>}</div>
+        <div className="subject"><h2>{pin?label(pin.pane):direct?'Herdr 终端':pane?label(pane):'默认会话'}</h2>
+          {pin?<span>会话终端 · {pin.pane.pane_id}</span>:direct?<span>共享焦点 · {serverLabel()}</span>:
+            pane&&<span><StatusDot pane={agents.asking?{...pane,agent_status:"blocked"}:pane}/>{name(pane)}　{pane.pane_id} · {agents.asking?"等待回答":status(pane)}</span>}</div>
         {!direct&&<button title="刷新当前会话" aria-label="刷新" onClick={()=>{void agents.refresh();bump(n=>n+1)}}><RefreshCw size={16} className={agents.loading?'spin':''}/></button>}
         <button className="mode" aria-label={direct||agents.previewing?'返回对话':'切换到终端'} title={direct||agents.previewing?'返回对话':pane?'定位到当前会话后打开 Herdr 终端':'打开 Herdr 共享终端'} disabled={blocked} onClick={terminal}>
           {direct||agents.previewing?<ArrowLeft size={17}/>:<SquareTerminal size={17}/>}{direct||agents.previewing?'对话':agents.locatingNow?'定位中…':'终端'}
@@ -249,17 +251,21 @@ function App(){
           disabled={!pane||blocked||agents.waiting} onClick={()=>index(visible?'':id)}><ListOrdered size={18}/>目录</button>}
       </header>}
       {direct&&<div className="terminal-tools" aria-label="终端操作">
-        {([['上个面板','\x02\x1b[Z'],['下个面板','\x02\t'],['放大 / 还原','\x02z'],
-          ['Esc','\x1b'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']] as const).map(([title,key])=>
-          <button key={title} onMouseDown={e=>e.preventDefault()} onClick={()=>{ssh.current?.key(key);ssh.current?.term.focus()}}>{title}</button>)}
+        {pin?<button onClick={directTerminal}>切到共享终端</button>:<>
+          {([['上个面板','\x02\x1b[Z'],['下个面板','\x02\t'],['放大 / 还原','\x02z']] as const).map(([title,key])=>
+            <button key={title} onMouseDown={e=>e.preventDefault()} onClick={()=>{ssh.current?.key(key);ssh.current?.term.focus()}}>{title}</button>)}
+        </>}
+        {([['Esc','\x1b'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']] as const).map(([title,key])=>
+          <button key={title} onMouseDown={e=>e.preventDefault()} onClick={()=>{terminalHost?.key(key);terminalHost?.term.focus()}}>{title}</button>)}
       </div>}
       {agents.terminalDialog}
-      <div className="hd-term" ref={node} hidden={!direct}/>
+      <div className={pin?"hd-parked":"hd-term"} ref={node} hidden={!direct||!!pin}/>
+      {agents.panelScreen}
       {online&&(pane?<>
-        <Timeline quote={quote.insert} key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
+        <Timeline onQuestion={agents.setAsking} quote={quote.insert} key={gen+'/'+agents.viewKey} pane={pane} bookmarks={agents.bookmarks} gen={gen} posted={posted} scrollAfterSend={scroll.enabled} refresh={refresh}
           paused={direct||blocked||!!dialog||visible} openTerminal={terminal} togglePreview={agents.togglePreview} openNew={agents.openNew} returnToPrevious={agents.returnToPrevious} previewing={agents.previewing}
           outline={visible} closeOutline={()=>index('')} font={reading} readingWidth={width.measure}/>
-        {!direct&&<Composer field={field} undo={quote.undo} key={agents.viewKey} pane={pane} busy={agents.locatingNow?'正在定位…':busy} draft={draft} update={update} attach={attach} send={send}/>}
+        {!direct&&<Composer asking={agents.asking} field={field} undo={quote.undo} key={agents.viewKey} pane={pane} busy={agents.locatingNow?'正在定位…':busy} draft={draft} update={update} attach={attach} send={send}/>}
       </>:!direct&&<div className="waiting">{agents.error||'正在读取会话…'}</div>)}
     </main>
     {online&&dialog==='quota'&&<QuotaDialog {...quota} close={()=>setDialog(null)}/>}

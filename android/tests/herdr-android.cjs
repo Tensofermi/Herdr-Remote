@@ -63,7 +63,7 @@ function bridge({photoPath,model,panes,harnesses}) {
   const callbacks=new Map(), listeners = new Map()
   let serial = 10
   const state = window.testState = {
-    gen:0,copy:false,genCount:0,opens:[],writes:[],uploads:0,closes:[],reads:[],errors:[],
+    gen:0,copy:false,genCount:0,attaches:[],answers:[],opens:[],writes:[],uploads:0,closes:[],reads:[],errors:[],
     alive:[],resizes:[],invalidPath:false,hold:false,history:[],focus:[],sends:[],keys:[],
     update:'',holdRead:'',outlineUnavailable:false,settingsOpened:false,
     updateCalls:[],quotaCalls:[],
@@ -94,7 +94,7 @@ function bridge({photoPath,model,panes,harnesses}) {
     const event = 'herdr://'+topic
     for (const [id,x] of listeners) if(x.event===event) callbacks.get(x.handler)?.({event,id,payload})
   }
-  window.testData=data=>window.testEvent('data',{gen:state.gen,data:[...new TextEncoder().encode(data)]})
+  window.testData=data=>window.testEvent('data',{gen:state.child||state.gen,data:[...new TextEncoder().encode(data)]})
   const fail=msg=>{state.errors.push(msg); throw new Error(msg)}
   // Delay only the reply. The remote action may already have taken effect
   // before a network interruption, so replaying it would be unsafe.
@@ -164,6 +164,18 @@ function bridge({photoPath,model,panes,harnesses}) {
           if('privateKey' in args||'private_key' in args||sessionStorage.mockPub!==pub||gen<=state.gen||!cols||!rows)fail('invalid open')
           if(state.offline) throw new Error('测试网络不可达')
           state.gen=gen;state.opens.push({gen,cols,rows});return
+        case 'herdr_attach': {
+          const t=args.target
+          if(args.parent!==state.gen||gen<=state.gen||!panes.some(p=>p.pane_id===t.paneId&&p.terminal_id===t.terminalId&&p.agent===t.agent&&(!t.binding||p.binding===t.binding)))fail('wrong dedicated target')
+          state.attaches.push(args);state.child=gen;return
+        }
+        case 'herdr_question':return JSON.stringify(state.ask?.paneId===args.target.paneId?state.ask:null)
+        case 'herdr_answer':
+          if(!state.ask||state.ask.token!==args.token||state.ask.paneId!==args.target.paneId)fail('wrong question')
+          state.answers.push(args)
+          if(Number.isInteger(args.value)){state.ask.selected=args.value;state.ask.token='c'.repeat(64)}
+          else state.ask=null
+          return
         case 'herdr_resize': state.resizes.push({gen,cols,rows});return
         case 'herdr_ping': return
         case 'herdr_projects': {
@@ -363,9 +375,9 @@ function bridge({photoPath,model,panes,harnesses}) {
           if(state.hold)await new Promise(resolve=>window.releaseUpload=resolve)
           return state.invalidPath?'/mock/bad.jpg':photoPath
         case 'herdr_write':
-          if(state.gen!==gen)fail('stale write')
+          if(state.gen!==gen&&state.child!==gen)fail('stale write')
           state.writes.push({gen,data:args.data});return
-        case 'herdr_close':state.closes.push(gen);return
+        case 'herdr_close':if(state.child===gen)state.child=0;else state.closes.push(gen);return
         default:fail('unexpected command '+cmd)
       }
     }
@@ -902,8 +914,36 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   assert.equal(await feed.locator('.hd-snapshot').count(),0)
   await shot('identity-refresh')
   await tap('切换到终端')
-  await show('打开 Herdr 终端')
-  await page.evaluate(()=>window.__herdrBack())
+  await show('返回对话')
+  assert.equal((await read()).attaches.at(-1).target.binding,null)
+  await tap('返回对话')
+  await page.locator('.hd-rechecking').waitFor()
+  await page.evaluate(()=>{testState.ask={paneId:testFixtures.panes[0].pane_id,token:'a'.repeat(64),title:'先检查哪一端？',options:['桌面端','手机端','两端都检查'],selected:0,hint:'Enter to select · Esc to cancel',screen:'先检查哪一端？'}})
+  await tap('刷新')
+  const card=page.getByRole('region',{name:'待回答的问题'})
+  await card.getByText('手机端').tap()
+  await card.locator('[aria-pressed=true]').filter({hasText:'手机端'}).waitFor()
+  await shot('question')
+  await page.setViewportSize({width:320,height:640})
+  await card.getByRole('button',{name:'更多',exact:true}).tap()
+  await card.getByText('空格',{exact:true}).waitFor()
+  assert(await card.evaluate(el=>Array.from(el.querySelectorAll('button')).every(btn=>btn.getBoundingClientRect().right<=innerWidth)))
+  await shot('question-small')
+  await page.setViewportSize({width:390,height:844})
+  await tap('确认选择')
+  await card.waitFor({state:'detached'})
+  const answers=(await read()).answers
+  assert.deepEqual(answers.map(a=>a.value),[1,'enter'])
+  assert(answers.every(a=>a.target.binding===null&&a.target.paneId===codex.pane_id))
+  assert.equal(await input.inputValue(),'只属于这条对话')
+  await page.evaluate(()=>{testState.ask={paneId:testFixtures.panes[0].pane_id,token:'d'.repeat(64),title:'允许执行以下命令吗？\n  git push origin main\n\n项目目录 ./demo\n请核对操作范围\n确认后将执行',options:['允许一次','始终允许','拒绝'],selected:0,hint:'Enter to confirm',screen:'权限请求'}})
+  await tap('刷新')
+  await card.locator('.hd-q-body > pre').filter({hasText:'git push origin main'}).waitFor()
+  await shot('permission')
+  await page.evaluate(()=>{testState.ask=null})
+  await tap('刷新')
+  await card.waitFor({state:'detached'})
+  ok('live menu without transcript identity, full permission prompt, deliberate selection and confirmation')
   await page.locator('.hd-rechecking').tap()
   await page.locator('.hd-readonly pre').filter({hasText:'备用面板 w4:pQ'}).waitFor()
   await shot('readonly-terminal')
@@ -921,7 +961,7 @@ async function identityRecovery({page,drawer,feed,role,tap,show,read,ok,select,i
   assert.equal(state.sends.length+state.writes.length+state.focus.length+state.keys.length+state.uploads,0)
   await tap('等待确认，打开终端查看')
   await show('终端键盘')
-  assert.deepEqual((await read()).focus.map(t=>t.binding),[codex.binding])
+  assert.equal((await read()).attaches.at(-1).target.binding,codex.binding)
   await page.evaluate(()=>window.testData('Continue? [y/n]'))
   await tap('下')
   await tap('回车')
@@ -1025,7 +1065,8 @@ async function races({page,drawer,feed,role,tap,show,read,ok,select,input}) {
   await tap('发送并回车')
   await page.waitForFunction(()=>window.testState.writes.length===1)
   assert.equal((await read()).writes[0].data,'只给 w4:pC\r')
-  assert((await read()).checks.some(c=>c.paneId===agy3.pane_id&&c.focused===true))
+  assert.equal((await read()).attaches.at(-1).target.paneId,agy3.pane_id)
+  assert.equal((await read()).writes.at(-1).gen,(await read()).child)
   await tap('返回对话')
   ok('isolated terminal drafts, focus verification and one combined PTY write')
 
@@ -2367,9 +2408,10 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
 
     await tap('切换到终端')
     await show('返回对话')
-    assert.deepEqual((await read()).focus,[target(agy3,firstGen)])
+    assert.equal((await read()).focus.length,0)
+    assert.equal((await read()).attaches.at(-1).target.paneId,agy3.pane_id)
     await page.evaluate(()=>window.testData('Herdr local test\r\n测试内容\r\n'))
-    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('Herdr'))
+    await page.waitForFunction(()=>document.querySelector('.hd-term .xterm-rows').textContent.includes('Herdr'))
     await view('terminal');await view('landscape',844,390)
     await view('narrow',320,640)
     await page.setViewportSize({width:390,height:844})
@@ -2382,6 +2424,7 @@ async function testReading({page,drawer,feed,input,cdp,role,tap,select,read,awai
     assert.equal((await read()).writes.at(-1).data,'\x1b[200~多行\n测试\x1b[201~')
     await tap('Ctrl C');assert.equal((await read()).writes.at(-1).data,'\x03')
     ok('paste-only, unsafe multiline rejection, bracketed paste and Ctrl C')
+    await tap('共享终端')
     await tap('Herdr 快捷操作')
     await page.getByRole('button',{name:/放大 \/ 还原面板/}).tap()
     assert.equal((await read()).writes.at(-1).data,'\x02z')

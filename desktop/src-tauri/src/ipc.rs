@@ -19,6 +19,9 @@ struct Closed {
     error: String,
 }
 
+#[path = "../../../core/native/agent.rs"]
+pub(crate) mod agent;
+
 struct Events(AppHandle);
 
 impl TerminalEvents for Events {
@@ -260,6 +263,9 @@ pub(crate) fn run() {
             herdr_send,
             herdr_key,
             herdr_focus,
+            agent::herdr_attach,
+            agent::herdr_question,
+            agent::herdr_answer,
             herdr_history,
             herdr_upload,
             herdr_upload_file,

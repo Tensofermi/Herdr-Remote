@@ -40,6 +40,9 @@ struct Closed {
     error: String,
 }
 
+#[path = "../../../core/native/agent.rs"]
+pub(crate) mod agent;
+
 struct Events(AppHandle);
 
 impl TerminalEvents for Events {

@@ -1,4 +1,4 @@
-//! A single interactive terminal with generation-scoped cancellation.
+//! Shared Herdr TUI and an optional dedicated Agent terminal per SSH login.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +16,28 @@ enum TermInput {
     Resize(u32, u32),
 }
 
+enum Route {
+    Login(Ssh),
+    Panel(Box<Attachment>),
+}
+
+struct Attachment {
+    ssh: Ssh,
+    reader: crate::reader::Reader,
+    target: crate::AgentTarget,
+    identity: String,
+}
+
+impl Attachment {
+    async fn verify(&self) -> Result<(), String> {
+        let check = self.target.guard(&self.ssh, &self.reader);
+        match timeout(Duration::from_secs(6), check).await {
+            Ok(Ok(identity)) if identity == self.identity => Ok(()),
+            _ => Err("会话已变化或无法核对，已断开专用终端，请重新打开".into()),
+        }
+    }
+}
+
 const CLOSED: &str = "Herdr 连接已关闭";
 
 /// Events are delivered in order by the terminal task. Implementations should
@@ -30,6 +52,7 @@ struct Connection {
     _stop: oneshot::Sender<()>,
     input: mpsc::Sender<TermInput>,
     session: Option<(Ssh, String)>,
+    parent: Option<u64>,
 }
 
 /// Own this handle in an Arc for as long as the terminal should stay connected.
@@ -66,7 +89,7 @@ impl Sessions {
         let connections = self.connections();
         let c = connections
             .get(&gen)
-            .filter(|c| c.session.is_some())
+            .filter(|c| c.session.is_some() || c.parent.is_some())
             .ok_or(CLOSED)?;
         c.input.try_send(input).map_err(|e| match e {
             mpsc::error::TrySendError::Closed(_) => CLOSED.into(),
@@ -81,7 +104,7 @@ impl Sessions {
             .get(&gen)
             .is_some_and(|c| c.input.same_channel(input))
         {
-            connections.remove(&gen);
+            connections.retain(|id, c| *id != gen && c.parent != Some(gen));
             true
         } else {
             false
@@ -99,7 +122,7 @@ impl Sessions {
         gen: u64,
         profile: crate::Profile,
     ) -> Result<(), String> {
-        let (tx, mut rx) = mpsc::channel(256);
+        let (tx, rx) = mpsc::channel(256);
         let (stop, mut stopped) = oneshot::channel();
         {
             let mut connections = self.connections();
@@ -115,6 +138,7 @@ impl Sessions {
                     _stop: stop,
                     input: tx.clone(),
                     session: None,
+                    parent: None,
                 },
             );
         }
@@ -174,24 +198,185 @@ impl Sessions {
             slot.session = Some((ssh.clone(), fingerprint));
         }
 
+        self.pump(gen, events, channel, tx, rx, stopped, Route::Login(ssh));
+        Ok(())
+    }
+
+    /// Keep the shared TUI running. Dedicated PTYs use a distinct event and
+    /// input generation, but no second login or takeover of another client.
+    pub async fn attach(
+        self: &Arc<Self>,
+        events: impl TerminalEvents,
+        parent: u64,
+        gen: u64,
+        target: crate::AgentTarget,
+        cols: u32,
+        rows: u32,
+    ) -> Result<(), String> {
+        let ssh = self.session(parent)?;
+        if gen <= self.1.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
+        let mut channel = timeout(Duration::from_secs(8), ssh.channel_open_session())
+            .await
+            .map_err(|_| "打开会话终端超时")?
+            .map_err(ssh_error)?;
+        // This reader has its own SSH channel so large history queries can't
+        // hold up target verification or make it skip a heartbeat.
+        let reader = crate::reader::Reader::default();
+        let init = async {
+            let before = target.guard(&ssh, &reader).await?;
+            channel
+                .request_pty(
+                    true,
+                    "xterm-256color",
+                    cols.clamp(10, 1000),
+                    rows.clamp(4, 1000),
+                    0,
+                    0,
+                    &[],
+                )
+                .await
+                .map_err(ssh_error)?;
+            // guard validated the pane grammar. Never ask Herdr to --takeover.
+            channel
+                .exec(
+                    true,
+                    format!("exec '{}' agent attach '{}'", ssh.herdr, target.pane_id),
+                )
+                .await
+                .map_err(ssh_error)?;
+            let mut accepted = 0;
+            let mut first = Vec::new();
+            // Herdr 0.9.5 enters the alternate screen even when a second
+            // attachment is rejected. Wait for its first full render.
+            const FRAME_END: &[u8] = b"\x1b[?2026l";
+            while accepted < 2 || !first.windows(FRAME_END.len()).any(|w| w == FRAME_END) {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => accepted += 1,
+                    Some(ChannelMsg::Data { data }) if first.len() + data.len() <= 512 * 1024 => {
+                        first.extend_from_slice(&data)
+                    }
+                    Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                    _ => {
+                        return Err(
+                            "无法直连此面板，请检查 Agent 是否仍在运行或已被其他设备直连"
+                                .to_string(),
+                        )
+                    }
+                }
+            }
+            if target.guard(&ssh, &reader).await? != before {
+                return Err("终端已更换，请重新选择".into());
+            }
+            Ok((first, before))
+        };
+        let (first, identity) = match timeout(Duration::from_secs(20), init).await {
+            Ok(Ok(bytes)) => bytes,
+            result => {
+                let _ = channel.close().await;
+                return Err(result.ok().and_then(Result::err).unwrap_or_else(|| {
+                    "未收到会话终端画面，请检查 Herdr 版本（适配 0.9.5）".into()
+                }));
+            }
+        };
+        let (tx, rx) = mpsc::channel(256);
+        let (stop, stopped) = oneshot::channel();
+        let attached = {
+            let mut connections = self.connections();
+            let available = connections
+                .get(&parent)
+                .is_some_and(|c| c.parent.is_none() && c.session.is_some());
+            if available && gen > self.1.fetch_max(gen, Ordering::SeqCst) {
+                connections.retain(|_, c| c.parent != Some(parent));
+                connections.insert(
+                    gen,
+                    Connection {
+                        _stop: stop,
+                        input: tx.clone(),
+                        session: None,
+                        parent: Some(parent),
+                    },
+                );
+                true
+            } else {
+                false
+            }
+        };
+        if !attached || !events.data(gen, &first) {
+            self.remove_connection(gen, &tx);
+            let _ = channel.close().await;
+            return Err(CLOSED.into());
+        }
+        let panel = Attachment {
+            ssh,
+            reader,
+            target,
+            identity,
+        };
+        self.pump(
+            gen,
+            events,
+            channel,
+            tx,
+            rx,
+            stopped,
+            Route::Panel(Box::new(panel)),
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pump(
+        self: &Arc<Self>,
+        gen: u64,
+        events: impl TerminalEvents,
+        channel: russh::Channel<russh::client::Msg>,
+        tx: mpsc::Sender<TermInput>,
+        mut rx: mpsc::Receiver<TermInput>,
+        stopped: oneshot::Receiver<()>,
+        route: Route,
+    ) {
         let (mut rd, wr) = channel.split();
         let owner = Arc::downgrade(self);
         tokio::spawn(async move {
             // Drive the writer and reader independently to avoid deadlock when
             // pasting into a busy terminal. Dropping either cancels the other.
             let writer = async {
-                while let Some(input) = rx.recv().await {
+                let period = Duration::from_secs(2);
+                let mut heartbeat =
+                    tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    let input = if let Route::Panel(panel) = &route {
+                        tokio::select! {
+                            _ = heartbeat.tick() => { panel.verify().await?; continue; }
+                            input = rx.recv() => input,
+                        }
+                    } else {
+                        rx.recv().await
+                    };
                     match input {
-                        TermInput::Data(bytes, written) => {
+                        None => break,
+                        Some(TermInput::Data(bytes, written)) => {
+                            if written.is_closed() {
+                                continue;
+                            }
+                            if let Route::Panel(panel) = &route {
+                                panel.verify().await?;
+                                heartbeat.reset();
+                            }
                             if !written.is_closed() {
-                                wr.data_bytes(bytes).await?;
+                                wr.data_bytes(bytes).await.map_err(ssh_error)?;
                                 let _ = written.send(());
                             }
                         }
-                        TermInput::Resize(w, h) => wr.window_change(w, h, 0, 0).await?,
+                        Some(TermInput::Resize(w, h)) => {
+                            wr.window_change(w, h, 0, 0).await.map_err(ssh_error)?
+                        }
                     }
                 }
-                Ok::<(), russh::Error>(())
+                Ok::<(), String>(())
             };
             let reader = async {
                 let mut error = String::from(CLOSED);
@@ -217,7 +402,7 @@ impl Sessions {
             };
             let error = tokio::select! {
                 _ = stopped => String::new(),
-                r = writer => r.err().map(ssh_error).unwrap_or_default(),
+                r = writer => r.err().unwrap_or_default(),
                 reason = reader => reason,
             };
             if owner
@@ -226,13 +411,15 @@ impl Sessions {
             {
                 events.closed(gen, error);
             }
-            let _ = timeout(
-                Duration::from_secs(1),
-                ssh.disconnect(Disconnect::ByApplication, "", ""),
-            )
-            .await;
+            let _ = timeout(Duration::from_secs(1), wr.close()).await;
+            if let Route::Login(ssh) = route {
+                let _ = timeout(
+                    Duration::from_secs(1),
+                    ssh.disconnect(Disconnect::ByApplication, "", ""),
+                )
+                .await;
+            }
         });
-        Ok(())
     }
 
     /// Queue UTF-8 input and wait for the SSH writer. A timeout does not prove
@@ -261,7 +448,7 @@ impl Sessions {
     pub fn close(&self, gen: u64) {
         let mut connections = self.connections();
         self.1.fetch_max(gen, Ordering::SeqCst);
-        connections.remove(&gen);
+        connections.retain(|id, c| *id != gen && c.parent != Some(gen));
     }
 
     pub async fn ping(&self, gen: u64) -> Result<(), String> {
@@ -296,6 +483,7 @@ mod tests {
                     _stop: stop,
                     input,
                     session: None,
+                    parent: None,
                 },
             );
             panic!("simulated handoff failure")

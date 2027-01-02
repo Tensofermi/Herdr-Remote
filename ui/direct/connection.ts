@@ -5,9 +5,12 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { paste } from './content';
 
+export type AgentAddress={paneId:string;terminalId:string;agent:string;binding:string|null};
+
 type Host = {
   base: number;
   credentials: () => {source?: 'system'|'rsa'|'device'};
+  dedicated?: boolean;
   onConnected?: () => void;
   onVisible?: () => void;
   onStopped?: () => void;
@@ -45,6 +48,7 @@ export class Connection {
   private target = '';
   private screen = terminal();
   get term() { return this.screen; }
+  get generation() { return this.link.gen; }
   private fit?: FitAddon;
   private observer: ResizeObserver;
   private listeners: Promise<UnlistenFn[]>;
@@ -82,6 +86,7 @@ export class Connection {
       throw new Error('终端模块未就绪，请重新打开应用');
     });
     void this.listeners.catch(e => { if (this.alive) this.warn(String(e)); });
+    if(this.host.dedicated)return;
     document.addEventListener('visibilitychange', this.onVisibility);
     window.addEventListener('online', this.resume);
     window.addEventListener('herdr-network-changed', this.routeChanged);
@@ -155,7 +160,7 @@ export class Connection {
   };
 
   private probe = () => {
-    if (!this.alive || document.hidden) return;
+    if (!this.alive || document.hidden || this.host.dedicated) return;
     this.resize();
     const { gen, state } = this.link;
     if (state !== 'online' || this.pingGen === gen) return;
@@ -166,6 +171,7 @@ export class Connection {
 
   private failed(gen: number, error: string) {
     if (!gen || gen !== this.link.gen) return;
+    if(this.host.dedicated){this.stop(error);return}
     const wasOnline = this.link.state === 'online';
     if (wasOnline && performance.now() - this.onlineAt >= stableMs) this.retries = 0;
     if (permanent.test(error)) { this.stop(error); return; }
@@ -185,6 +191,27 @@ export class Connection {
   }
 
   connect() { return this.open(this.link.state === 'retry'); }
+
+  // A dedicated PTY shares the authenticated SSH login, never its xterm,
+  // output parser, keyboard queue or reconnect policy.
+  createPane(node:HTMLElement, ended:(reason:string)=>void) {
+    return new Connection(node,s=>{if(s.state==='idle')ended(s.message)},this.warn,
+      {base:this.host.base,credentials:()=>({}),dedicated:true});
+  }
+
+  async attachPane(parent:number, target:AgentAddress) {
+    if(!this.host.dedicated||!this.alive||sequence>=999_999)throw Error(changed);
+    const gen=this.host.base + ++sequence;
+    this.update({gen,state:'opening',message:''});
+    await this.listeners;
+    if(!this.alive||this.link.gen!==gen)throw Error(changed);
+    this.attach(gen);
+    const {cols,rows}=this.term;
+    await invoke('herdr_attach',{gen,parent,target,cols,rows});
+    if(!this.alive||this.link.gen!==gen){this.closeNative(gen);throw Error(changed)}
+    this.update({gen,state:'online',message:''});
+    this.resize();
+  }
 
   private async open(retry: boolean) {
     if (!this.alive || this.link.state !== (retry ? 'retry' : 'idle')) return;

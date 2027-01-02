@@ -27,7 +27,7 @@ mod session;
 mod ssh;
 mod work_dirs;
 
-pub use commands::{HistoryRequest, LaunchRequest, RenameRequest};
+pub use commands::{AgentTarget, HistoryRequest, LaunchRequest, RenameRequest};
 pub use device::keygen;
 pub use diagnostics::Diagnostics;
 #[cfg(feature = "desktop")]

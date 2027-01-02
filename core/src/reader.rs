@@ -33,7 +33,7 @@ fn bootstrap() -> Vec<u8> {
     // server value is interpolated into the bootstrap or the command.
     let sources = serde_json::json!({
         "identity": crate::commands::IDENTITY,
-        "read": include_str!("../remote/herdr_action.py"),
+        "read": crate::commands::ACTION,
         "panes": crate::commands::MANAGEMENT,
         "history": include_str!("../remote/herdr_history.py"),
     });
@@ -125,7 +125,7 @@ impl Reader {
         args: &[&str],
     ) -> Result<String, String> {
         let op = match operation {
-            "panes" | "probe" | "read" => operation,
+            "panes" | "probe" | "read" | "question" | "guard" => operation,
             "history" | "outline" => "history",
             _ => return Err(INVALID.into()),
         };
@@ -136,8 +136,10 @@ impl Reader {
                 None => Stream::start(ssh).await?,
             };
             let (ok, payload) = stream.request(op, args, &ssh.work_dirs).await?;
-            let result = if ok && op == "read" {
+            let result = if ok && matches!(op, "read" | "guard") {
                 Ok(serde_json::from_str::<String>(&payload).map_err(|_| INVALID)?)
+            } else if ok && op == "question" {
+                Ok(payload)
             } else if ok && op == "probe" {
                 // No change is the only shortcut. A changed list must pass
                 // exactly the same validation as an explicit refresh.

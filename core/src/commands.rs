@@ -196,8 +196,102 @@ fn valid_key(key: &str) -> bool {
     )
 }
 
+pub(crate) const ACTION: &str = concat!(
+    include_str!("../remote/herdr_action.py"),
+    "\n",
+    include_str!("../remote/herdr_questions.py"),
+);
+
+#[derive(serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AgentTarget {
+    pub pane_id: String,
+    pub terminal_id: String,
+    pub agent: String,
+    pub binding: Option<String>,
+}
+
+impl AgentTarget {
+    fn validate(&self) -> Result<(), String> {
+        validate_target(&self.pane_id, &self.terminal_id)?;
+        if !matches!(self.agent.as_str(), "codex" | "claude" | "agy") {
+            return Err("请选择受支持的助手终端".into());
+        }
+        if let Some(binding) = &self.binding {
+            check_binding(binding)?;
+        }
+        Ok(())
+    }
+    fn request(&self, operation: &str) -> serde_json::Value {
+        serde_json::json!({"action":operation,"pane":self.pane_id,"terminal":self.terminal_id,
+                           "binding":self.binding,"agent":self.agent})
+    }
+    fn args(&self) -> [&str; 4] {
+        [
+            &self.pane_id,
+            &self.terminal_id,
+            &self.agent,
+            self.binding.as_deref().unwrap_or_default(),
+        ]
+    }
+    pub(crate) async fn guard(
+        &self,
+        ssh: &Ssh,
+        reader: &crate::reader::Reader,
+    ) -> Result<String, String> {
+        self.validate()?;
+        let identity = reader.query(ssh, "guard", &self.args()).await?;
+        check_binding(&identity)?;
+        Ok(identity)
+    }
+}
+
+impl Sessions {
+    pub async fn question(&self, gen: u64, target: AgentTarget) -> Result<String, String> {
+        target.validate()?;
+        let ssh = self.session(gen)?;
+        let data = ssh.reader.query(&ssh, "question", &target.args()).await?;
+        self.session(gen)?;
+        Ok(data)
+    }
+    pub async fn answer(
+        &self,
+        gen: u64,
+        target: AgentTarget,
+        token: String,
+        value: serde_json::Value,
+    ) -> Result<(), String> {
+        target.validate()?;
+        check_binding(&token)?;
+        if !(value.as_u64().is_some_and(|n| n < 16)
+            || matches!(
+                value.as_str(),
+                Some(
+                    "up" | "down"
+                        | "left"
+                        | "right"
+                        | "esc"
+                        | "enter"
+                        | "tab"
+                        | "space"
+                        | "y"
+                        | "n"
+                )
+            ))
+        {
+            return Err("无效的提问操作".into());
+        }
+        let mut request = target.request("answer");
+        request["token"] = token.into();
+        request["value"] = value;
+        action(self.session(gen)?, request).await?;
+        self.session(gen)?;
+        Ok(())
+    }
+}
+
 async fn action(ssh: Ssh, request: serde_json::Value) -> Result<String, String> {
-    let mut script = with_identity(include_bytes!("../remote/herdr_action.py"));
+    let mut script = with_identity(ACTION.as_bytes());
     let data = STANDARD.encode(request.to_string());
     script.extend_from_slice(format!("\nrun('{data}')\n").as_bytes());
     side_channel(ssh, "exec python3 -I -B -".into(), script).await
