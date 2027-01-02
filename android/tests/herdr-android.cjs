@@ -139,7 +139,10 @@ function bridge({photoPath,model,panes,harnesses}) {
       const {gen,cols,rows,paneId,terminalId,binding}=args
       const target = {gen,paneId,terminalId,binding}
       if(['herdr_history','herdr_read','herdr_send','herdr_key','herdr_focus','herdr_finish','herdr_check'].includes(cmd)) {
-        if(gen!==state.gen || !panes.some(p=>p.pane_id===paneId && p.terminal_id===terminalId && p.binding===binding)) {
+        // A read-only preview can outlive binding recovery on the same PTY.
+        // Keep the binding check for history, live output and every write.
+        const preview=cmd==='herdr_read' && binding===null && args.lines===600
+        if(gen!==state.gen || !panes.some(p=>p.pane_id===paneId && p.terminal_id===terminalId && (preview || p.binding===binding))) {
           fail(cmd+' invalid session target: '+JSON.stringify(target))
         }
       }
